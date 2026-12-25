@@ -314,9 +314,13 @@ lists each route with its status and address, and offers the others from
   restart. It opens only while sign-in is required
   (`bb access require-sign-in on`); until then its status says so. Devices on
   the network still sign in. The port also accepts TLS with this server's own
-  key (`<data dir>/server-key`); a current `bb` CLI uses it, while browsers,
-  apps, other machines and older CLIs send plain HTTP that the network can
-  read, so add it only for a trusted network.
+  key (`<data dir>/server-key`); current `bb` CLIs, bb Desktop and macOS and
+  Linux machines use it, while browsers, phones, Windows machines and anything
+  added before encryption send plain HTTP that the network can read, so add it
+  only for a trusted network. A machine that connects this way is shown as
+  "not encrypted" in `bb machine list`; `bb machine reconnect <host-id>` prints
+  a command that encrypts it (macOS and Linux). A machine never takes a server
+  key from an unencrypted connection.
   `bb settings general localNetworkPlainHttpEnabled false` refuses plain HTTP
   from the network. `bb server access list` prints the encrypted address and
   the server key. Remove the route with
@@ -471,7 +475,10 @@ checkouts stay on the machines that own them.
 
 `--check` exits nonzero while a blocker remains. With bb connect, machines and
 apps keep the same URL. A direct-address server needs `--address`: the URL every
-machine and app will use to reach the new server. Existing bb server data on the
+machine and app will use to reach the new server. The new server has its own
+key, so machines that use an encrypted local network connection do not accept it
+by themselves; the checklist names them, and each needs `bb machine reconnect`
+after the move. Existing bb server data on the
 target is archived to `<dir>.before-move-<date>` only with
 `--archive-existing-data`; it is never merged. SIGINT stops following while the
 move continues. Failure or cancellation before the switch leaves the server
@@ -556,8 +563,11 @@ default access provider. `--no-wait` returns the creating host ID.
 Scripts should use `bb machine create --provider manual --no-wait --json`
 instead of reading the printed text. It waits only until the command is ready,
 then prints the machine record with
-`enrollment: {command, windowsCommand, expiresAt}`, where `expiresAt` is epoch
-milliseconds. It fails if creation ends first, for example when no server
+`enrollment: {command, windowsCommand, windowsNotice, expiresAt}`, where
+`expiresAt` is epoch milliseconds. On an encrypted local network route
+`command` checks the server's key, and Windows machines still connect over
+unencrypted HTTP: `windowsNotice` says so, and `windowsCommand` is null when the
+server refuses unencrypted HTTP. It fails if creation ends first, for example when no server
 access route works. Run `enrollment.command` on the target and keep `id` to
 remove the machine later. Other providers return `enrollment: null`.
 

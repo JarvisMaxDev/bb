@@ -503,6 +503,7 @@ Returns: `{ compactExpiredCache: boolean; serverMove: boolean; performanceDiagno
   idleProviderSessionTimeoutMinutes?: 0 | 10 | 30 | 5 | 60;
   keepHistoryAfterContextClear?: boolean;
   localNetworkEnabled: boolean;
+  localNetworkPlainHttpEnabled?: boolean;
   machineGitCredentialsEnabled: boolean;
   machineServerUrl: string | null;
   managedBranchPrefix: string;
@@ -528,6 +529,7 @@ Returns: `{ compactExpiredCache: boolean; serverMove: boolean; performanceDiagno
   idleProviderSessionTimeoutMinutes?: 0 | 10 | 30 | 5 | 60;
   keepHistoryAfterContextClear?: boolean;
   localNetworkEnabled: boolean;
+  localNetworkPlainHttpEnabled?: boolean;
   machineGitCredentialsEnabled: boolean;
   machineServerUrl: string | null;
   managedBranchPrefix: string;

@@ -6440,8 +6440,13 @@ provider's `remove`.
 and expiry only while that host is creating. Completion, removal, expiry and
 server restart drop the command, which never enters persisted progress or
 transcripts. `experimental_reconnect({ hostId })` returns
-`{ command, windowsCommand, expiresAt, hostId }`, expiring commands that
-re-enroll an existing machine.
+`{ command, windowsCommand, windowsNotice, expiresAt, hostId }`, expiring
+commands that re-enroll an existing machine. `windowsCommand` is null when the
+server accepts only encrypted connections on the route, which Windows machines
+don't support yet; `windowsNotice` then says so, and otherwise warns when the
+Windows command connects over unencrypted HTTP. A host's `route.plainHttp` is
+true while its daemon uses the local network unencrypted; such a host can be
+reconnected while it is connected.
 
 Docs: `backend-machines.md`, `backend-sdk.md`.
 

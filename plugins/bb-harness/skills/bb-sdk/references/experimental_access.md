@@ -1,6 +1,6 @@
 # bb SDK: experimental_access
 
-8 methods of `experimental_access`: who and what may sign in to this bb.
+9 methods of `experimental_access`: who and what may sign in to this bb.
 Call one from a script with `await tools.bb({ method, args })`. Never pass `signal`.
 Generated from the SDK's types by `scripts/generate-sdk-catalog.mjs`; do not edit.
 
@@ -36,6 +36,18 @@ Returns: `{ credentials: { id: string; kind: "browser" | "device" | "local-brows
 ```
 
 Returns: `{ kind: "device"; credential: { id: string; kind: "browser" | "device" | "local-browser" | "device-browser"; label: string; origin: string; secureOnly: boolean; createdAt: number; lastUsedAt: number; expiresAt: number; deviceBound: boolean; current: boolean; }; accessToken: string; accessTokenExpir…`
+
+## experimental_access.provePairing
+
+`args`:
+
+```ts
+{
+  clientNonce: string;
+}
+```
+
+Returns: `{ version: number; serverKey: string; candidates: { salt: string; expiresAt: number; mac: string; }[]; }`
 
 ## experimental_access.redeemPairing
 

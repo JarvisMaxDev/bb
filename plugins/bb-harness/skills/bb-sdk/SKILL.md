@@ -29,7 +29,7 @@ This page lists the names only. Before calling a method whose arguments you do n
 
 ## What a script cannot call
 
-9 of the 285 methods cannot work from a script. Calling one fails with the reason and what to use instead.
+9 of the 286 methods cannot work from a script. Calling one fails with the reason and what to use instead.
 
 - They subscribe to live events: `experimental_desktopBrowsers.subscribe`, `subscribe`.
 - They need a function as an argument: `experimental_access.pairDevice`.
@@ -45,7 +45,7 @@ Detail in `references/environments.md`: `archiveThreads`, `commit`, `delete`, `e
 
 who and what may sign in to this bb.
 
-Detail in `references/experimental_access.md`: `createPairing`, `listCredentials`, ~~`pairDevice`~~, `redeemPairing`, `revokeCredential`, `session`, `setRequireSignIn`, `signOut`
+Detail in `references/experimental_access.md`: `createPairing`, `listCredentials`, ~~`pairDevice`~~, `provePairing`, `redeemPairing`, `revokeCredential`, `session`, `setRequireSignIn`, `signOut`
 
 ## experimental_desktopBrowsers
 

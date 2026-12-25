@@ -99,7 +99,7 @@ Returns: `{ repos: { path: string; name: string; lastActivityAt: string; originU
 }
 ```
 
-Returns: `{ command: string; windowsCommand: string; expiresAt: number; } | null`
+Returns: `{ command: string; windowsCommand: string | null; windowsNotice: string | null; expiresAt: number; } | null`
 
 ## hosts.experimental_listProviders
 
@@ -172,7 +172,7 @@ Returns: `{ id: string; name: string; type: "persistent" | "ephemeral"; status: 
 }
 ```
 
-Returns: `{ command: string; windowsCommand: string; expiresAt: number; hostId: string; }`
+Returns: `{ command: string; windowsCommand: string | null; windowsNotice: string | null; expiresAt: number; hostId: string; }`
 
 ## hosts.experimental_resume
 

@@ -1012,6 +1012,9 @@ changing them:
 - `serverHeaders`: private request headers from the access provider, passed to
   the daemon and its bundled `bb` CLI through `BB_SERVER_HEADERS` (a JSON
   string map) for enrollment, HTTP, WebSocket, and proxy requests.
+- `serverKey`: the key of the server at `serverUrl` when the machine was added
+  over the encrypted local network, passed on as `BB_SERVER_KEY`. The machine
+  connects to that address only if the server holds this key.
 - `machineCredential` and `connectMachineId`: the legacy bb connect form;
   `machineCredential` is sent as the `x-bb-connect-machine` header.
 
@@ -1510,8 +1513,8 @@ The builtin Server switcher plugin (`bb--server-switcher`) is off by default.
 Enable it in Settings › Plugins or with `bb plugin enable bb--server-switcher`
 to add a **Servers** item to the sidebar footer in bb Desktop and the mobile
 app. It lists the servers the app keeps, with a check on the current one;
-choosing another moves the window to it. **Add server…** opens bb Desktop's Add Server dialog or the
-mobile app's Settings › Servers › Add, and **Sign in to bb Connect…** appears
+choosing another moves the window to it. **Add server…** opens bb Desktop's Add
+Server dialog, which also takes a sign-in link or code, or the mobile app's Settings › Servers › Add, and **Sign in to bb Connect…** appears
 whenever bb Desktop's Server menu offers the same sign-in. A web browser keeps
 no server list, so the item is absent there. Hide it from the footer like any
 other item, or disable the plugin again to remove it.

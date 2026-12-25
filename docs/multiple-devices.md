@@ -74,17 +74,30 @@ The same port accepts two kinds of connection:
   keeps them in `<data dir>/server-key` (mode 0600), so they survive restarts
   and address changes. No certificate authority vouches for it. Instead a
   device remembers the key when it signs in and from then on talks only to a
-  server that holds it. The `bb` CLI connects this way.
-- **Unencrypted HTTP.** Browsers, the mobile and desktop apps, other machines
-  and older CLI versions still use `http://<LAN address>:38886`. They sign in,
-  but anyone on the network can read that traffic. Add the route only on a
-  network you trust, and never on public Wi-Fi.
+  server that holds it. The `bb` CLI, macOS and Linux machines and the desktop
+  app connect this way.
+- **Unencrypted HTTP.** Browsers, the mobile app, Windows machines, and
+  machines, desktop apps and CLIs that were added before encryption still use
+  `http://<LAN address>:38886`. They sign in, but anyone on the network can read
+  that traffic. Add the route only on a network you trust, and never on public
+  Wi-Fi.
+
+A machine gets the server's key from its install command, which also checks the
+key while it downloads the installer. From then on it never goes back to HTTP on
+the local network. Settings → Machines and `bb machine list` mark a machine that
+still uses this route unencrypted as "not encrypted". bb does not hand such a machine
+the key over that same connection, where it could be replaced: choose
+**Reconnect** for it in Settings → Machines (or run `bb machine reconnect`) and
+run the command there once. Only a machine that was added through an HTTPS
+address, such as Tailscale or bb connect, learns the key over that route by
+itself.
 
 Turn off **Allow unencrypted HTTP** on the Local network row (or run
 `bb settings general localNetworkPlainHttpEnabled false`) to refuse unencrypted
-connections from the network. Open ones close at once, and phones, desktop apps
-and other machines can't use the route until they support encryption. A browser
-can still open `https://<LAN address>:38886` after a certificate warning. The
+connections from the network. Open ones close at once. Phones and Windows
+machines can't use the route until they support encryption, and a macOS or Linux
+machine that was added before encryption has to be reconnected. A browser can
+still open `https://<LAN address>:38886` after a certificate warning. The
 server computer itself is never affected. The switch keeps working after you
 remove the route, which matters when bb listens on `0.0.0.0`. A device that is itself on
 unencrypted HTTP can't turn the setting off, because it would cut itself off.
@@ -92,7 +105,10 @@ unencrypted HTTP can't turn the setting off, because it would cut itself off.
 A new `server-key` file means a new server to every device: they refuse it and
 have to pair again. If the file is damaged bb does not start and says so;
 restore it from a backup, or delete it to make a new key. Moving bb to another
-computer does not carry the key over.
+computer does not carry the key over: the move checklist lists the machines that
+use an encrypted local network connection, and each has to be reconnected
+afterwards. Until then such a machine stays disconnected and its log names both
+keys; it never accepts the new one by itself.
 
 Every route is optional and each keeps its own trust boundary: the local
 network trusts the network, the Tailscale route trusts the tailnet's ACLs, a
@@ -104,8 +120,8 @@ favoring routes higher in the order. It stays on that route until the
 connection drops, then picks again, so a machine whose route stops answering
 moves to the next one within seconds, keeping its session if it reconnects
 within 30 seconds. Attachments and daemon updates stay on an
-encrypted (HTTPS) route while a machine uses the local network, unless the
-local network is the only route.
+encrypted (HTTPS) route while a machine uses the local network unencrypted,
+unless the local network is the only route.
 
 `npx bb-app --server-bind-host 0.0.0.0` serves bb on every IPv4 interface, so
 other devices on a trusted network can open `http://<lan-ip>:38886`. Turn on
@@ -310,6 +326,16 @@ To point the desktop app at a direct server (a custom URL such as a LAN or
 Tailscale address), enter a pairing code in its window the first time. The app
 keeps a device key for that server, encrypted with the OS keychain, and renews
 its sign-in while you use it.
+
+For an encrypted connection on the local network, choose **Server → Add
+Server…** and paste the sign-in link from Settings → Devices as the address, or
+enter the address and the code. The link carries the server's key. With a code,
+the app and the server first prove to each other that they know it, and the app
+sends it only after that. The app then keeps the key with the server, opens it
+only at `https://<LAN address>:38886`, and shows an error page instead of bb
+when another key answers there. Every other `https://` address goes through the
+usual certificate check. An `http://` address added without a code works as
+before and stays unencrypted.
 
 A remote server has no realtime link for keybindings and theme. The app re-reads
 them when it starts, when it becomes active, and every five minutes.

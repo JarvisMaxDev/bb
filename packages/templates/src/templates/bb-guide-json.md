@@ -98,7 +98,7 @@ the most-parsed commands ends with the same shape.
     [{id, name, type, status, lifecycle, maxPermissionMode, lastSeenAt}]    (bare array)
 
   bb machine create --provider <id> --no-wait --json
-    {id, name, machineProviderId, status, lifecycle, ..., enrollment: {command, windowsCommand, expiresAt} | null}    (the machine record plus enrollment; for manual machines it waits until the server has the command, which is a credential: command is for macOS and Linux, windowsCommand for PowerShell, expiresAt is epoch ms; null for other providers and for a manual machine that is already enrolled)
+    {id, name, machineProviderId, status, lifecycle, ..., enrollment: {command, windowsCommand, windowsNotice, expiresAt} | null}    (the machine record plus enrollment; for manual machines it waits until the server has the command, which is a credential: command is for macOS and Linux, windowsCommand for PowerShell (null when the server refuses the unencrypted HTTP that Windows machines still need), windowsNotice a text to show with it or null, expiresAt is epoch ms; null for other providers and for a manual machine that is already enrolled)
 
   bb provider list --json
     [{id, displayName, available, capabilities, reasoningLevels, serviceTiers}]    (bare array)
