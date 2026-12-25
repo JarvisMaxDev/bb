@@ -73,6 +73,7 @@ import {
 } from "@bb/config/client-config";
 import { validateLogLevel } from "@bb/config/log-level";
 import { validateOptionalUrl } from "@bb/config/public-url";
+import { sameServerAddress, serverKeyForUrl } from "@bb/config/server-key-pin";
 import { parseServerBindHost, type ServerBindHost } from "@bb/config/server";
 import { toOptionalString } from "@bb/config/strings";
 import {
@@ -1061,6 +1062,15 @@ function resolveConfiguredServerUrl(
   );
 }
 
+function withServerKeyFor(
+  env: NodeJS.ProcessEnv,
+  serverKey: string | undefined,
+): NodeJS.ProcessEnv {
+  const next = { ...env };
+  delete next.BB_SERVER_KEY;
+  return serverKey === undefined ? next : { ...next, BB_SERVER_KEY: serverKey };
+}
+
 export function resolveServerListenerUrl(
   args: ResolveServerListenerUrlArgs,
 ): string {
@@ -1211,7 +1221,16 @@ function mergeManagedConfig(
   };
 
   if (patchConfig.serverUrl !== undefined) {
+    if (
+      currentConfig.serverUrl === undefined ||
+      !sameServerAddress(currentConfig.serverUrl, patchConfig.serverUrl)
+    ) {
+      delete nextConfig.serverKey;
+    }
     nextConfig.serverUrl = patchConfig.serverUrl;
+  }
+  if (patchConfig.serverKey !== undefined) {
+    nextConfig.serverKey = patchConfig.serverKey;
   }
   if (patchConfig.serverHeaders !== undefined) {
     nextConfig.serverHeaders = patchConfig.serverHeaders;
@@ -1429,7 +1448,7 @@ export async function resolveBbAppRuntimeState(
   const managedEnv = applyRuntimePolicy(persistedEnv);
 
   if (args.serverUrlMode === "local") {
-    const localEnv = { ...managedEnv };
+    const localEnv = withServerKeyFor(managedEnv, undefined);
     const localServerEnv = stripThreadContextEnv(
       applyRuntimePolicy(
         createServerBaseEnv({
@@ -1443,6 +1462,7 @@ export async function resolveBbAppRuntimeState(
     );
     delete localEnv.BB_SERVER_URL;
     delete localServerEnv.BB_SERVER_URL;
+    delete localServerEnv.BB_SERVER_KEY;
     return {
       config,
       context: resolveBbAppStartContext({
@@ -1461,10 +1481,17 @@ export async function resolveBbAppRuntimeState(
     env: managedEnv,
     optionServerUrl: args.options.serverUrl,
   });
-  const finalEnv = {
-    ...managedEnv,
-    BB_SERVER_URL: configuredServerUrl ?? initialContext.serverUrl,
-  };
+  const serverUrl = configuredServerUrl ?? initialContext.serverUrl;
+  const finalEnv = withServerKeyFor(
+    { ...managedEnv, BB_SERVER_URL: serverUrl },
+    serverKeyForUrl(serverUrl, [
+      config,
+      {
+        serverKey: toOptionalString(managedEnv.BB_SERVER_KEY),
+        serverUrl: toOptionalString(managedEnv.BB_SERVER_URL),
+      },
+    ]),
+  );
   return {
     config,
     context: resolveBbAppStartContext({
@@ -1660,6 +1687,7 @@ function unsetManagedConfigKey(
   };
   if (key === "BB_SERVER_URL" || key === "serverUrl") {
     delete nextConfig.serverUrl;
+    delete nextConfig.serverKey;
     return pruneManagedConfig(nextConfig);
   }
   const nextConfigValues: ManagedConfigValues = {
@@ -2645,8 +2673,16 @@ export function createServerEnv(args: CreateServerEnvArgs): NodeJS.ProcessEnv {
 }
 
 export function createDaemonEnv(args: CreateDaemonEnvArgs): NodeJS.ProcessEnv {
+  const serverKey = serverKeyForUrl(args.serverUrl, [
+    {
+      serverKey: toOptionalString(args.env.BB_SERVER_KEY),
+      serverUrl: toOptionalString(args.env.BB_SERVER_URL),
+    },
+  ]);
   return {
-    ...hostToolchain.environment(stripThreadContextEnv(args.env)),
+    ...hostToolchain.environment(
+      stripThreadContextEnv(withServerKeyFor(args.env, serverKey)),
+    ),
     BB_APP_VERSION: args.context.appVersion,
     BB_BRIDGE_DIR: args.context.daemonBundleDir,
     BB_CLI_DIR: args.context.daemonBundleDir,
@@ -2751,10 +2787,12 @@ export async function createHostDaemonJoinEnv(
     args.env.BB_CONNECT_MACHINE_CREDENTIAL,
   );
   const connectMachineId = toOptionalString(args.env.BB_CONNECT_MACHINE_ID);
+  const serverKey = toOptionalString(args.env.BB_SERVER_KEY);
   const writeJoinConfig = (): Promise<void> =>
     writeManagedConfig({
       config: {
         serverUrl: args.serverUrl,
+        ...(serverKey !== undefined ? { serverKey } : {}),
         ...(machineCredential !== undefined ? { machineCredential } : {}),
         ...(connectMachineId !== undefined ? { connectMachineId } : {}),
       },

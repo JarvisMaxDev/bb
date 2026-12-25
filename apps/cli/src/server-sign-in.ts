@@ -9,7 +9,11 @@ import {
   connectReadingServerKey,
   type ServerKeyConnection,
 } from "@bb/config/pinned-tls";
-import { parsePairingLink, serverAddress } from "@bb/config/server-key-pin";
+import {
+  encryptedOrigin,
+  parsePairingLink,
+  serverAddress,
+} from "@bb/config/server-key-pin";
 import { BbHttpError, type AccessCredential } from "@bb/sdk";
 import { createNodeDpopSigner, generateDpopPrivateJwk } from "@bb/sdk/node";
 import { ZodError } from "zod";
@@ -24,11 +28,7 @@ import {
   serverCredentialsPath,
   serverOrigin,
 } from "./server-credentials.js";
-import {
-  encryptedOrigin,
-  trustedServerKey,
-  UntrustedServerError,
-} from "./server-connection.js";
+import { trustedServerKey, UntrustedServerError } from "./server-connection.js";
 
 export interface SignInSummary {
   server: string;

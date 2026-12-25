@@ -16,6 +16,7 @@ const STRIPPED_ENVIRONMENT_KEYS = [
   "BB_THREAD_STORAGE",
   "BB_THREAD_TOKEN",
   "BB_SERVER_HEADERS",
+  "BB_SERVER_KEY",
 ];
 
 export interface CliRunResult {

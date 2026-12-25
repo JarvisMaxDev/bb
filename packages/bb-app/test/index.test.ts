@@ -878,6 +878,52 @@ describe("bb-app launcher", () => {
     }
   });
 
+  it("uses a stored server key only for the address it belongs to", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "bb-app-server-key-"));
+    const serverKey = `${"A".repeat(43)}=`;
+    writeFileSync(
+      join(dataDir, "config.json"),
+      JSON.stringify({ serverUrl: "https://192.0.2.1:38886", serverKey }),
+      "utf8",
+    );
+    const entrypointUrl = pathToFileURL(
+      "/repo/packages/bb-app/dist/bb.js",
+    ).href;
+    try {
+      const stored = await resolveBbCliRuntime({
+        entrypointUrl,
+        env: { BB_DATA_DIR: dataDir },
+        homeDir: "/home/tester",
+      });
+      expect(stored.env.BB_SERVER_KEY).toBe(serverKey);
+      const elsewhere = await resolveBbCliRuntime({
+        entrypointUrl,
+        env: {
+          BB_CLI: process.execPath,
+          BB_DATA_DIR: dataDir,
+          BB_HOST_DAEMON_PORT: "43188",
+          BB_SERVER_URL: "http://127.0.0.1:43187",
+        },
+        homeDir: "/home/tester",
+      });
+      expect(elsewhere.env.BB_SERVER_KEY).toBeUndefined();
+      const daemonEnv = (serverUrl: string) =>
+        createDaemonEnv({
+          context: createTestStartContext(),
+          env: stored.env,
+          serverUrl,
+        });
+      expect(daemonEnv("https://192.0.2.1:38886").BB_SERVER_KEY).toBe(
+        serverKey,
+      );
+      expect(
+        daemonEnv("https://192.0.2.2:38886").BB_SERVER_KEY,
+      ).toBeUndefined();
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it("rejects an invalid server bind host before launcher startup", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "bb-app-invalid-bind-host-"));
 

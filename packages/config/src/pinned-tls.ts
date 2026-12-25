@@ -1,7 +1,10 @@
 import { Agent as HttpsAgent, type AgentOptions } from "node:https";
 import { isIP } from "node:net";
 import { connect, type TLSSocket } from "node:tls";
-import { serverKeyPin } from "./self-signed-certificate.js";
+import {
+  isBbServerCertificate,
+  serverKeyPin,
+} from "./self-signed-certificate.js";
 import type { ServerAddress } from "./server-key-pin.js";
 
 const HANDSHAKE_TIMEOUT_MS = 10_000;
@@ -26,9 +29,17 @@ export class ServerKeyMismatchError extends Error {
   }
 }
 
+export class ServerHandshakeTimeoutError extends Error {
+  constructor(host: string) {
+    super(`${host} did not answer in time`);
+    this.name = "ServerHandshakeTimeoutError";
+  }
+}
+
 export interface ServerKeyConnection {
   serverKey: string;
   certificateTrusted: boolean;
+  identifiesAsBb: boolean;
   socket: TLSSocket;
 }
 
@@ -52,7 +63,7 @@ export function connectReadingServerKey(
     const closed = () =>
       fail(new Error(`${host} closed the connection before it was encrypted`));
     const timer = setTimeout(
-      () => fail(new Error(`${host} did not answer in time`)),
+      () => fail(new ServerHandshakeTimeoutError(host)),
       HANDSHAKE_TIMEOUT_MS,
     );
     socket.once("error", fail);
@@ -69,6 +80,7 @@ export function connectReadingServerKey(
       resolve({
         serverKey: serverKeyPin(certificate.publicKey),
         certificateTrusted: socket.authorized,
+        identifiesAsBb: isBbServerCertificate(certificate),
         socket,
       });
     });
@@ -102,6 +114,30 @@ export function connectWithServerKey(
     (error: unknown) =>
       callback(error instanceof Error ? error : new Error(String(error)), null),
   );
+}
+
+type DispatcherConnectCallback = (
+  ...args: [error: Error, socket: null] | [error: null, socket: TLSSocket]
+) => void;
+
+export function pinnedDispatcherConnect(
+  expectedKey: string,
+): (
+  target: { hostname: string; port: string },
+  callback: DispatcherConnectCallback,
+) => void {
+  return ({ hostname, port }, callback) =>
+    connectWithServerKey(
+      { hostname, port: Number(port) || 443 },
+      expectedKey,
+      (error, socket) => {
+        if (socket === null) {
+          callback(error ?? new Error("The connection failed"), null);
+        } else {
+          callback(null, socket);
+        }
+      },
+    );
 }
 
 export function createPinnedHttpsAgent(

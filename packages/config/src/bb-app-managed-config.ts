@@ -74,6 +74,7 @@ const bbAppManagedConfigBoundarySchema = z
     machineCredential: z.string().min(1).optional(),
     connectMachineId: z.string().min(1).optional(),
     serverUrl: z.string().min(1).optional(),
+    serverKey: z.string().min(1).optional(),
   })
   .strict();
 
@@ -185,6 +186,9 @@ export function parseBbAppManagedConfig(
   }
   if (parsed.serverUrl !== undefined) {
     config.serverUrl = parsed.serverUrl;
+  }
+  if (parsed.serverKey !== undefined) {
+    config.serverKey = parsed.serverKey;
   }
   if (parsed.serverHeaders !== undefined) {
     config.serverHeaders = parsed.serverHeaders;

@@ -33,6 +33,34 @@ export function serverAddress(url: string): ServerAddress {
   };
 }
 
+export function encryptedOrigin(url: string): string {
+  const { hostname, port } = serverAddress(url);
+  return new URL(`https://${hostname}:${String(port)}`).origin;
+}
+
+export function sameServerAddress(left: string, right: string): boolean {
+  if (!URL.canParse(left) || !URL.canParse(right)) return false;
+  const [a, b] = [serverAddress(left), serverAddress(right)];
+  return a.hostname === b.hostname && a.port === b.port;
+}
+
+export interface ServerWithKey {
+  serverKey?: string | undefined;
+  serverUrl?: string | undefined;
+}
+
+export function serverKeyForUrl(
+  url: string,
+  servers: readonly ServerWithKey[],
+): string | undefined {
+  return servers.find(
+    ({ serverKey, serverUrl }) =>
+      serverKey !== undefined &&
+      serverUrl !== undefined &&
+      sameServerAddress(serverUrl, url),
+  )?.serverKey;
+}
+
 function linkServerKey(serverKey: string): string {
   return serverKey
     .replace(/\+/gu, "-")

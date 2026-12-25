@@ -28,6 +28,7 @@ import {
 import { validateLogLevel } from "./log-level.js";
 import { validateOptionalUrl, validateRequiredUrl } from "./public-url.js";
 import { BB_LOOPBACK_HOST, parsePortValue } from "./runtime.js";
+import { parseServerKeyPin } from "./server-key-pin.js";
 import { toOptionalString } from "./strings.js";
 
 export type ServerBindHost = "127.0.0.1" | "0.0.0.0";
@@ -376,6 +377,19 @@ export const BB_SERVER_HEADERS_ENV = defineEnvVar<Record<string, string>>({
         "BB_SERVER_HEADERS must be a JSON object with string values",
       );
     }
+  },
+});
+
+export const BB_SERVER_KEY_ENV = defineEnvVar<string>({
+  description:
+    "Pin of the bb server's own TLS key, for the server at BB_SERVER_URL",
+  name: "BB_SERVER_KEY",
+  parse: ({ value }) => {
+    const pin = parseServerKeyPin(value);
+    if (pin === null) {
+      throw new Error("BB_SERVER_KEY must be the pin of a bb server key");
+    }
+    return pin;
   },
 });
 

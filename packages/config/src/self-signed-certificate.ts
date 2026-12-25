@@ -4,7 +4,10 @@ import {
   randomBytes,
   sign,
   type KeyObject,
+  type X509Certificate,
 } from "node:crypto";
+
+export const SERVER_CERTIFICATE_COMMON_NAME = "bb server";
 
 const DER_INTEGER = 0x02;
 const DER_BIT_STRING = 0x03;
@@ -49,6 +52,13 @@ export function serverKeyPin(key: KeyObject): string {
   return createHash("sha256")
     .update(publicKey.export({ format: "der", type: "spki" }))
     .digest("base64");
+}
+
+export function isBbServerCertificate(certificate: X509Certificate): boolean {
+  return (
+    certificate.subject === `CN=${SERVER_CERTIFICATE_COMMON_NAME}` &&
+    certificate.issuer === certificate.subject
+  );
 }
 
 export function createSelfSignedCertificate(args: {

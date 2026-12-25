@@ -6,6 +6,7 @@ import {
 import { join } from "node:path";
 import {
   createSelfSignedCertificate,
+  SERVER_CERTIFICATE_COMMON_NAME,
   serverKeyPin,
 } from "@bb/config/self-signed-certificate";
 import {
@@ -15,7 +16,6 @@ import {
 
 const SERVER_KEY_FILE_NAME = "server-key";
 const SERVER_KEY_CURVE = "prime256v1";
-const CERTIFICATE_COMMON_NAME = "bb server";
 
 export interface ServerIdentity {
   serverKey: string;
@@ -30,7 +30,7 @@ function generateIdentity(): string {
   return [
     privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
     createSelfSignedCertificate({
-      commonName: CERTIFICATE_COMMON_NAME,
+      commonName: SERVER_CERTIFICATE_COMMON_NAME,
       privateKey,
     }),
   ].join("");

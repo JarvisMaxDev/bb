@@ -1,11 +1,16 @@
 import type { Agent as HttpsAgent } from "node:https";
 import {
   connectReadingServerKey,
-  connectWithServerKey,
   createPinnedHttpsAgent,
+  pinnedDispatcherConnect,
   ServerKeyMismatchError,
 } from "@bb/config/pinned-tls";
-import { serverAddress } from "@bb/config/server-key-pin";
+import { loadCliConfig, loadCliServerKey } from "@bb/config/cli";
+import {
+  encryptedOrigin,
+  sameServerAddress,
+  serverAddress,
+} from "@bb/config/server-key-pin";
 import { Agent, getGlobalDispatcher, type Dispatcher } from "undici";
 import {
   hasPinnedServers,
@@ -38,9 +43,18 @@ function isEncryptedUrl(url: string): boolean {
   return ["https:", "wss:"].includes(new URL(url).protocol);
 }
 
-export function encryptedOrigin(url: string): string {
-  const { hostname, port } = serverAddress(url);
-  return new URL(`https://${hostname}:${String(port)}`).origin;
+function knownServerKey(url: string): string | null {
+  const pinned = readPinnedServerKey(url);
+  if (pinned !== null) return pinned;
+  const machineServerKey = loadCliServerKey();
+  return machineServerKey !== undefined &&
+    sameServerAddress(url, loadCliConfig().BB_SERVER_URL)
+    ? machineServerKey
+    : null;
+}
+
+function knowsAnyServerKey(): boolean {
+  return hasPinnedServers() || loadCliServerKey() !== undefined;
 }
 
 const recognizedServers = new Map<string, Promise<string | null>>();
@@ -73,12 +87,12 @@ async function recognizeMovedServer(origin: string): Promise<string | null> {
 
 export async function trustedServerKey(url: string): Promise<string | null> {
   if (!URL.canParse(url)) return null;
-  const pinned = readPinnedServerKey(url);
+  const pinned = knownServerKey(url);
   if (!isEncryptedUrl(url)) {
     if (pinned === null) return null;
     const { host } = new URL(url);
     throw new UntrustedServerError(
-      `This CLI signed in to ${host} over an encrypted connection, so it won't use unencrypted HTTP there. Use ${encryptedOrigin(url)} (for example BB_SERVER_URL=${encryptedOrigin(url)}).`,
+      `This computer connected to ${host} over an encrypted connection, so it won't use unencrypted HTTP there. Use ${encryptedOrigin(url)} (for example BB_SERVER_URL=${encryptedOrigin(url)}).`,
     );
   }
   if (pinned !== null) return pinned;
@@ -95,27 +109,14 @@ const pinnedDispatchers = new Map<string, Dispatcher>();
 function pinnedDispatcher(serverKey: string): Dispatcher {
   const existing = pinnedDispatchers.get(serverKey);
   if (existing !== undefined) return existing;
-  const dispatcher = new Agent({
-    connect: ({ hostname, port }, callback) =>
-      connectWithServerKey(
-        { hostname, port: Number(port) || 443 },
-        serverKey,
-        (error, socket) => {
-          if (socket === null) {
-            callback(error ?? new Error("The connection failed"), null);
-          } else {
-            callback(null, socket);
-          }
-        },
-      ),
-  });
+  const dispatcher = new Agent({ connect: pinnedDispatcherConnect(serverKey) });
   pinnedDispatchers.set(serverKey, dispatcher);
   return dispatcher;
 }
 
 function redirectCheckingDispatcher(url: string): Dispatcher | undefined {
   const encrypted = isEncryptedUrl(url);
-  if (!encrypted && !hasPinnedServers()) return undefined;
+  if (!encrypted && !knowsAnyServerKey()) return undefined;
   return getGlobalDispatcher().compose((dispatch) => (options, handler) => {
     const origin = String(options.origin);
     if (encrypted && !isEncryptedUrl(origin)) {
@@ -123,7 +124,7 @@ function redirectCheckingDispatcher(url: string): Dispatcher | undefined {
         `${serverOrigin(url)} redirected the request to unencrypted HTTP at ${origin}, so it was not sent there.`,
       );
     }
-    if (readPinnedServerKey(origin) !== null) {
+    if (knownServerKey(origin) !== null) {
       throw new UntrustedServerError(
         `The request was redirected to ${origin}, where this CLI accepts only the server key it signed in with, so it was not sent there. Use that bb directly with BB_SERVER_URL=${encryptedOrigin(origin)}.`,
       );

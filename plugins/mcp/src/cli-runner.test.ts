@@ -42,6 +42,7 @@ describe.runIf(posix)("createCliRunner", () => {
         PATH: process.env.PATH,
         BB_THREAD_ID: "thr_parent",
         BB_SERVER_HEADERS: '{"x":"y"}',
+        BB_SERVER_KEY: "machine-key",
       },
       server: () => ({ url: "http://127.0.0.1:1", dataDir: "/tmp/bb-data" }),
       resolveBinary: async () => binary,
@@ -57,7 +58,7 @@ describe.runIf(posix)("createCliRunner", () => {
 
   it("passes arguments verbatim, the server URL, and stdin, and strips thread context", async () => {
     await script(
-      `printf '%s|' "$@"; printf '\\n%s|%s|%s\\n' "$BB_SERVER_URL" "\${BB_THREAD_ID:-unset}" "\${BB_SERVER_HEADERS:-unset}"; cat; exit 3`,
+      `printf '%s|' "$@"; printf '\\n%s|%s|%s|%s\\n' "$BB_SERVER_URL" "\${BB_THREAD_ID:-unset}" "\${BB_SERVER_HEADERS:-unset}" "\${BB_SERVER_KEY:-unset}"; cat; exit 3`,
     );
     const result = await runner()(
       ["thread", "tell", "a b", "$(touch x); `id`", "--flag=;rm"],
@@ -65,7 +66,7 @@ describe.runIf(posix)("createCliRunner", () => {
     );
     expect(result.exitCode).toBe(3);
     expect(result.stdout).toBe(
-      "thread|tell|a b|$(touch x); `id`|--flag=;rm|\nhttp://127.0.0.1:1|unset|unset\nfrom stdin",
+      "thread|tell|a b|$(touch x); `id`|--flag=;rm|\nhttp://127.0.0.1:1|unset|unset|unset\nfrom stdin",
     );
     expect(result).toMatchObject({ timedOut: false, truncated: false });
   });

@@ -1,6 +1,7 @@
 import type { Server } from "node:http";
 import type { Socket } from "node:net";
 import { createServer as createTlsServer } from "node:tls";
+import { ENCRYPTION_REQUIRED_HEADER } from "@bb/host-daemon-contract/protocol";
 import { isLoopbackPeer } from "../../request-access.js";
 import type { ServerIdentity } from "./server-key.js";
 
@@ -11,11 +12,12 @@ const MAX_PENDING_CONNECTIONS = 128;
 const REFUSAL_LINGER_MS = 1_000;
 
 const PLAIN_HTTP_REFUSAL_BODY =
-  "This bb accepts only encrypted connections on this network. Use a current bb CLI with the sign-in link from Settings > Devices, or open the https:// address in a browser. The bb apps and other machines need unencrypted HTTP: turn it back on in Settings > Machines on the server computer.\n";
+  "This bb accepts only encrypted connections on this network. Use a current bb CLI with the sign-in link from Settings > Devices, or open the https:// address in a browser. A machine that was added over HTTP has to be reconnected: open Settings > Machines on the server computer, choose the machine and then Reconnect. The bb phone apps and Windows machines still need unencrypted HTTP, which you can turn back on in Settings > Machines.\n";
 const PLAIN_HTTP_REFUSAL = [
   "HTTP/1.1 403 Forbidden",
   "Content-Type: text/plain; charset=utf-8",
   `Content-Length: ${String(Buffer.byteLength(PLAIN_HTTP_REFUSAL_BODY))}`,
+  `${ENCRYPTION_REQUIRED_HEADER}: 1`,
   "Connection: close",
   "",
   PLAIN_HTTP_REFUSAL_BODY,
