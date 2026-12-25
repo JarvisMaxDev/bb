@@ -90,4 +90,24 @@ describe("deviceBrowserCookieSpec", () => {
       deviceBrowserCookieSpec(session, "https://mac.tail.ts.net"),
     ).toMatchObject({ domain: "mac.tail.ts.net", secure: true });
   });
+
+  it("leaves the domain out of a host-only cookie, which browsers reject otherwise", () => {
+    expect(
+      deviceBrowserCookieSpec(
+        {
+          token: "bbs_child",
+          cookieName: "__Host-bb_session_38886",
+          expiresAt: Date.UTC(2026, 10, 19, 13),
+        },
+        "https://192.168.1.20:38886",
+      ),
+    ).toEqual({
+      name: "__Host-bb_session_38886",
+      value: "bbs_child",
+      path: "/",
+      secure: true,
+      httpOnly: true,
+      expires: "2026-11-19T13:00:00.000+00:00",
+    });
+  });
 });

@@ -37,6 +37,15 @@ describe("parseConnectPairingPayload", () => {
     expect(parseConnectPairingPayload("{not json")).toBe(null);
   });
 
+  it("leaves a direct server's pairing link to the server screen", () => {
+    for (const link of [
+      "http://192.168.1.20:38886/pair#code=ABCDE-FGHJK",
+      "bb://settings/servers/add?serverUrl=http://192.168.1.20:38886&code=ABCDE-FGHJK",
+    ]) {
+      expect(parseConnectPairingPayload(link), link).toBeNull();
+    }
+  });
+
   it("reads a pairing URL and a bare code; rejects arbitrary QR contents", () => {
     expect(
       parseConnectPairingPayload(

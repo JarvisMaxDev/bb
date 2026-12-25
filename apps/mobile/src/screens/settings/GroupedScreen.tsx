@@ -17,6 +17,7 @@ export function GroupedScreen({ children, testID }: GroupedScreenProps) {
       className="flex-1 bg-surface-grouped"
       testID={testID}
       contentInsetAdjustmentBehavior="automatic"
+      automaticallyAdjustKeyboardInsets
       contentContainerStyle={[
         {
           padding: 16,

@@ -1,15 +1,13 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useEffect, useRef, useState } from "react";
 import { Linking, View } from "react-native";
-import {
-  parseConnectPairingPayload,
-  type ConnectPairingInput,
-} from "@/data/connect";
 import { Button, GROUPED_CARD_RADIUS, Icon, Text } from "@/ui";
 
-interface ConnectScannerProps {
-  onScanned: (input: ConnectPairingInput) => void;
+interface QrScannerProps<T> {
   active: boolean;
+  help: string;
+  onScanned: (input: T) => void;
+  parse: (data: string) => T | null;
 }
 
 const CARD_STYLE = {
@@ -17,7 +15,12 @@ const CARD_STYLE = {
   borderCurve: "continuous" as const,
 };
 
-export function ConnectScanner({ onScanned, active }: ConnectScannerProps) {
+export function QrScanner<T>({
+  active,
+  help,
+  onScanned,
+  parse,
+}: QrScannerProps<T>) {
   const [permission, requestPermission] = useCameraPermissions();
   const [lastIgnored, setLastIgnored] = useState<string | null>(null);
   const handledRef = useRef(false);
@@ -67,8 +70,8 @@ export function ConnectScanner({ onScanned, active }: ConnectScannerProps) {
             active
               ? ({ data }) => {
                   if (handledRef.current) return;
-                  const parsed = parseConnectPairingPayload(data);
-                  if (!parsed) {
+                  const parsed = parse(data);
+                  if (parsed === null) {
                     setLastIgnored(data.slice(0, 40));
                     return;
                   }
@@ -81,9 +84,7 @@ export function ConnectScanner({ onScanned, active }: ConnectScannerProps) {
         />
       </View>
       <Text variant="footnote" tone="muted" className="px-4">
-        {lastIgnored
-          ? `Not a bb pairing code: ${lastIgnored}`
-          : "Point the camera at the QR code from bb Settings → Mobile → Add mobile device."}
+        {lastIgnored ? `Not a bb pairing code: ${lastIgnored}` : help}
       </Text>
     </View>
   );

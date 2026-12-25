@@ -17,7 +17,12 @@ const AUTHENTICATED: SessionState = {
   restored: false,
 };
 
-const BASE = { storeReady: true, hasAnyProfile: true, requiresSession: false };
+const BASE = {
+  storeReady: true,
+  hasAnyProfile: true,
+  requiresSession: false,
+  server: "expected" as const,
+};
 
 describe("resolveShellScreenState", () => {
   it("keeps a bb connect profile off the page until its session starts", () => {
@@ -45,7 +50,7 @@ describe("resolveShellScreenState", () => {
       title: "Could not sign in",
       detail:
         "bb connect could not renew this phone’s sign-in. Pair again to reconnect.",
-      action: "re-pair",
+      actions: ["re-pair"],
     });
   });
 
@@ -61,7 +66,7 @@ describe("resolveShellScreenState", () => {
       kind: "error",
       title: "Could not sign in",
       detail: "sign-in revoked",
-      action: "re-pair",
+      actions: ["re-pair"],
     });
   });
 
@@ -74,7 +79,41 @@ describe("resolveShellScreenState", () => {
     });
     expect(state.kind).toBe("error");
     if (state.kind !== "error") throw new Error("unreachable");
-    expect(state.action).toBe("retry");
+    expect(state.actions).toEqual(["retry"]);
+  });
+
+  it("names another server at the address ahead of the network error it caused", () => {
+    const refused = {
+      ...BASE,
+      hasProfile: true,
+      server: "refused" as const,
+      session: { status: "error", detail: "offline", retryAt: 0 } as const,
+    };
+    expect(
+      resolveShellScreenState({ ...refused, load: { kind: "loading" } }),
+    ).toMatchObject({
+      kind: "error",
+      title: "This is not the bb you paired with",
+      actions: ["retry", "re-pair"],
+    });
+    expect(
+      resolveShellScreenState({ ...refused, session: IDLE, load: READY }).kind,
+    ).toBe("webview");
+  });
+
+  it("offers only pairing when a saved plain address now needs encryption", () => {
+    expect(
+      resolveShellScreenState({
+        ...BASE,
+        hasProfile: true,
+        server: "needs-encryption",
+        session: IDLE,
+        load: { kind: "loading" },
+      }),
+    ).toMatchObject({
+      title: "This server is encrypted now",
+      actions: ["re-pair"],
+    });
   });
 
   it("reports a failed load with a retry", () => {
@@ -88,7 +127,7 @@ describe("resolveShellScreenState", () => {
       kind: "error",
       title: "The page did not load",
       detail: "The network connection was lost.",
-      action: "retry",
+      actions: ["retry"],
     });
   });
 
@@ -122,7 +161,7 @@ describe("revealsShellFailure", () => {
   it("reveals error screens and server error pages", () => {
     expect(
       revealsShellFailure(
-        { kind: "error", title: "", detail: "", action: "retry" },
+        { kind: "error", title: "", detail: "", actions: ["retry"] },
         true,
       ),
     ).toBe(true);

@@ -19,6 +19,7 @@ const profiles: ServerProfile[] = [
     label: "Laptop",
     createdAt: 2,
     access: null,
+    serverKey: null,
   },
 ];
 

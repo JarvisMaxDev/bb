@@ -14,6 +14,7 @@ export function createServerMovedProfileHandler(
   deps: CreateServerMovedProfileHandlerDeps,
 ): ServerMovedProfileHandler {
   let chain: Promise<unknown> = Promise.resolve();
+  const announced = new Set<string>();
 
   async function apply(
     profileId: string,
@@ -28,6 +29,16 @@ export function createServerMovedProfileHandler(
       profile.mode !== "direct" ||
       profile.serverUrl === moved.serverUrl
     ) {
+      return false;
+    }
+    if (profile.serverKey !== null) {
+      const move = `${profileId} ${moved.serverUrl}`;
+      if (!announced.has(move)) {
+        announced.add(move);
+        deps.notify(
+          `Server moved to ${moved.toHostName}. Pair this phone with it again.`,
+        );
+      }
       return false;
     }
     await deps.store.updateProfile(profileId, { serverUrl: moved.serverUrl });

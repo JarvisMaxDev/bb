@@ -7,6 +7,7 @@ import {
   type DeviceCryptoDeps,
 } from "../device-auth";
 import { expoSecureStorage } from "./expo-secure-storage";
+import { guardedFetch } from "./pinned-tls";
 import { getProfileStore } from "./profile-store";
 
 export const nativeDeviceCrypto: DeviceCryptoDeps = {
@@ -34,7 +35,7 @@ export function getDeviceAuthRegistry(): DeviceAuthRegistry {
     const created = createDeviceAuthRegistry({
       store: getDeviceAccessStore(),
       crypto: nativeDeviceCrypto,
-      baseFetch: (input, init) => fetch(input, init),
+      baseFetch: guardedFetch,
     });
     registry = created;
     const profiles = getProfileStore();

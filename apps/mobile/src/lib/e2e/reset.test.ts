@@ -10,22 +10,27 @@ import { isE2eModeEnabled, resetAppState, shouldResetOnLaunch } from "./reset";
 describe("resetAppState", () => {
   it("removes every profile, clears the index, disposes clients, and wipes preferences", async () => {
     const storage = createMemorySecureStorage();
-    const seed = createProfileStore({ storage });
+    const seed = createProfileStore({ storage, applyServerKeys: () => {} });
     const a = await seed.addProfile({
       mode: "direct",
       serverUrl: "http://127.0.0.1:1",
       label: "a",
       access: null,
+      serverKey: null,
     });
     const b = await seed.addProfile({
       mode: "direct",
       serverUrl: "http://127.0.0.1:2",
       label: "b",
       access: null,
+      serverKey: null,
     });
     await seed.setActiveProfile(b.id);
 
-    const profileStore = createProfileStore({ storage });
+    const profileStore = createProfileStore({
+      storage,
+      applyServerKeys: () => {},
+    });
     const preferences = { clearAll: vi.fn() };
     const disposeClients = vi.fn();
     await resetAppState({ profileStore, preferences, disposeClients });

@@ -706,11 +706,43 @@ index 2be7877..41f656c 100644
                      };
                      webViewEventEmitter->onFileDownload(data);
                  }
+diff --git a/apple/RNCWebViewImpl.h b/apple/RNCWebViewImpl.h
+index 1f637c1..a0152f4 100644
+--- a/apple/RNCWebViewImpl.h
++++ b/apple/RNCWebViewImpl.h
+@@ -28,6 +28,11 @@ typedef enum RNCWebViewPermissionGrantType : NSUInteger {
+ 
+ NS_ASSUME_NONNULL_BEGIN
+ 
++typedef void (^RNCWebViewChallengeCompletion)(NSURLSessionAuthChallengeDisposition disposition, NSURLCredential *_Nullable credential);
++
++/// Answers a challenge and returns YES, or returns NO to leave it to the web view.
++typedef BOOL (^RNCWebViewServerTrustHandler)(NSURLAuthenticationChallenge *challenge, RNCWebViewChallengeCompletion completion);
++
+ @protocol RNCWebViewDelegate <NSObject>
+ 
+ - (BOOL)webView:(RNCWebViewImpl *)webView
+@@ -142,6 +147,7 @@ shouldStartLoadForRequest:(NSMutableDictionary<NSString *, id> *)request
+ 
+ + (void)setClientAuthenticationCredential:(nullable NSURLCredential*)credential;
+ + (void)setCustomCertificatesForHost:(nullable NSDictionary *)certificates;
+++ (void)setServerTrustHandler:(nullable RNCWebViewServerTrustHandler)handler;
+ - (void)postMessage:(NSString *_Nullable)message;
+ - (void)injectJavaScript:(NSString *_Nullable)script;
+ - (void)goForward;
 diff --git a/apple/RNCWebViewImpl.m b/apple/RNCWebViewImpl.m
-index 3890426..7a8ba15 100644
+index 3890426..2006fec 100644
 --- a/apple/RNCWebViewImpl.m
 +++ b/apple/RNCWebViewImpl.m
-@@ -118,6 +118,7 @@ NSString *const CUSTOM_SELECTOR = @"_CUSTOM_SELECTOR_";
+@@ -22,6 +22,7 @@
+ static NSString *const MessageHandlerName = @"ReactNativeWebView";
+ static NSURLCredential* clientAuthenticationCredential;
+ static NSDictionary* customCertificatesForHost;
++static RNCWebViewServerTrustHandler serverTrustHandler;
+ 
+ NSString *const CUSTOM_SELECTOR = @"_CUSTOM_SELECTOR_";
+ 
+@@ -118,6 +119,7 @@ @interface RNCWebViewImpl () <WKUIDelegate, WKNavigationDelegate, WKScriptMessag
  #if !TARGET_OS_OSX
  UIScrollViewDelegate,
  UIGestureRecognizerDelegate,
@@ -718,7 +750,7 @@ index 3890426..7a8ba15 100644
  #endif // !TARGET_OS_OSX
  RCTAutoInsetsProtocol>
  
-@@ -126,6 +127,9 @@ RCTAutoInsetsProtocol>
+@@ -126,6 +128,9 @@ @interface RNCWebViewImpl () <WKUIDelegate, WKNavigationDelegate, WKScriptMessag
  @property (nonatomic, strong) WKUserScript *injectedObjectJsonScript;
  @property (nonatomic, strong) WKUserScript *atStartScript;
  @property (nonatomic, strong) WKUserScript *atEndScript;
@@ -728,7 +760,7 @@ index 3890426..7a8ba15 100644
  @end
  
  @implementation RNCWebViewImpl
-@@ -627,6 +631,9 @@ RCTAutoInsetsProtocol>
+@@ -627,6 +632,9 @@ - (void)destroyWebView
  - (void)removeFromSuperview
  #endif
  {
@@ -738,7 +770,23 @@ index 3890426..7a8ba15 100644
    if (_webView) {
      [_webView.configuration.userContentController removeScriptMessageHandlerForName:HistoryShimName];
      [_webView.configuration.userContentController removeScriptMessageHandlerForName:MessageHandlerName];
-@@ -1362,6 +1369,16 @@ RCTAutoInsetsProtocol>
+@@ -1163,10 +1171,15 @@ + (void)setCustomCertificatesForHost:(nullable NSDictionary*)certificates {
+   customCertificatesForHost = certificates;
+ }
+ 
+++ (void)setServerTrustHandler:(nullable RNCWebViewServerTrustHandler)handler {
++    serverTrustHandler = [handler copy];
++}
++
+ - (void)                    webView:(WKWebView *)webView
+   didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
+                   completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition disposition, NSURLCredential * _Nullable))completionHandler
+ {
++  if (serverTrustHandler != nil && serverTrustHandler(challenge, completionHandler)) return;
+   NSString* host = nil;
+   if (webView.URL != nil) {
+     host = webView.URL.host;
+@@ -1362,6 +1375,16 @@ - (void)                  webView:(WKWebView *)webView
      BOOL isTopFrame = [request.URL isEqual:request.mainDocumentURL];
      BOOL hasTargetFrame = navigationAction.targetFrame != nil;
  
@@ -755,7 +803,7 @@ index 3890426..7a8ba15 100644
      if (_onOpenWindow && !hasTargetFrame) {
        // When OnOpenWindow should be called, we want to prevent the navigation
        // If not prevented, the `decisionHandler` is called first and after that `createWebViewWithConfiguration` is called
-@@ -1434,6 +1451,115 @@ RCTAutoInsetsProtocol>
+@@ -1434,6 +1457,121 @@ - (void)                  webView:(WKWebView *)webView
      decisionHandler(WKNavigationActionPolicyAllow);
  }
  
@@ -824,6 +872,12 @@ index 3890426..7a8ba15 100644
 +  download.delegate = self;
 +}
 +
++- (void)download:(WKDownload *)download didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *_Nullable))completionHandler API_AVAILABLE(ios(14.5))
++{
++  if (serverTrustHandler != nil && serverTrustHandler(challenge, completionHandler)) return;
++  completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, nil);
++}
++
 +- (void)download:(WKDownload *)download decideDestinationUsingResponse:(NSURLResponse *)response suggestedFilename:(NSString *)suggestedFilename completionHandler:(void (^)(NSURL *))completionHandler API_AVAILABLE(ios(14.5))
 +{
 +  NSURL *directory = [self.fileDownloads objectForKey:download];
@@ -871,7 +925,7 @@ index 3890426..7a8ba15 100644
  /**
   * Called when the web view's content process is terminated.
   * @see https://developer.apple.com/documentation/webkit/wknavigationdelegate/1455639-webviewwebcontentprocessdidtermi?language=objc
-@@ -1459,6 +1585,24 @@ RCTAutoInsetsProtocol>
+@@ -1459,6 +1597,24 @@ - (void)                    webView:(WKWebView *)webView
    if ([navigationResponse.response isKindOfClass:[NSHTTPURLResponse class]]) {
      NSHTTPURLResponse *response = (NSHTTPURLResponse *)navigationResponse.response;
      NSInteger statusCode = response.statusCode;
@@ -896,7 +950,7 @@ index 3890426..7a8ba15 100644
      if (_onHttpError && navigationResponse.forMainFrame) {
        if (statusCode >= 400) {
          NSMutableDictionary<NSString *, id> *httpErrorEvent = [self baseEvent];
-@@ -1470,11 +1614,6 @@ RCTAutoInsetsProtocol>
+@@ -1470,11 +1626,6 @@ - (void)                    webView:(WKWebView *)webView
          _onHttpError(httpErrorEvent);
        }
      }

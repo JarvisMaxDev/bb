@@ -1,9 +1,12 @@
+import { encryptedOrigin, parseServerKeyPin } from "@bb/config/server-key-pin";
 import { z } from "zod";
 import {
-  serverProfileSchema,
+  storedServerProfileSchema,
+  type DirectServerProfile,
   type NewServerProfile,
   type ServerProfile,
   type ServerProfilePatch,
+  type StoredServerProfile,
 } from "./profile";
 import {
   SECURE_STORAGE_MAX_VALUE_BYTES,
@@ -13,9 +16,14 @@ import {
 
 export const PROFILE_INDEX_STORAGE_KEY = "bb.profiles.index";
 const PROFILE_STORAGE_KEY_PREFIX = "bb.profile.";
+const SERVER_KEY_STORAGE_KEY_PREFIX = "bb.server-key.";
 
 export function profileStorageKey(profileId: string): string {
   return `${PROFILE_STORAGE_KEY_PREFIX}${profileId}`;
+}
+
+export function serverKeyStorageKey(profileId: string): string {
+  return `${SERVER_KEY_STORAGE_KEY_PREFIX}${profileId}`;
 }
 
 const profileIndexSchema = z.object({
@@ -46,6 +54,7 @@ export interface ProfileStore {
 
 export interface CreateProfileStoreDeps {
   storage: SecureStorageLike;
+  applyServerKeys: (profiles: readonly DirectServerProfile[]) => void;
   now?: () => number;
   generateId?: () => string;
 }
@@ -62,7 +71,14 @@ function withoutUndefined<T extends object>(value: T): T {
   ) as T;
 }
 
-function serializeProfile(profile: ServerProfile): string {
+function toStoredProfile(profile: ServerProfile): StoredServerProfile {
+  if (profile.mode === "connect")
+    return storedServerProfileSchema.parse(profile);
+  const { serverKey: _, ...stored } = profile;
+  return storedServerProfileSchema.parse(stored);
+}
+
+function serializeProfile(profile: StoredServerProfile): string {
   const json = JSON.stringify(profile);
   const bytes = utf8ByteLength(json);
   if (bytes > SECURE_STORAGE_MAX_VALUE_BYTES) {
@@ -95,10 +111,10 @@ function upgradeStoredProfile(value: unknown): unknown {
   return value;
 }
 
-function parseProfile(raw: string | null): ServerProfile | null {
+function parseProfile(raw: string | null): StoredServerProfile | null {
   if (raw === null) return null;
   try {
-    const parsed = serverProfileSchema.safeParse(
+    const parsed = storedServerProfileSchema.safeParse(
       upgradeStoredProfile(JSON.parse(raw)),
     );
     return parsed.success ? parsed.data : null;
@@ -123,7 +139,33 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
 
   function setState(next: ProfileStoreState): void {
     state = next;
+    deps.applyServerKeys(
+      next.profiles.filter((profile) => profile.mode === "direct"),
+    );
     for (const listener of listeners) listener();
+  }
+
+  async function readProfile(id: string): Promise<ServerProfile | null> {
+    const stored = parseProfile(await storage.getItem(profileStorageKey(id)));
+    if (stored === null || stored.id !== id) return null;
+    if (stored.mode === "connect") return stored;
+    const raw = await storage.getItem(serverKeyStorageKey(id));
+    const serverKey = raw === null ? null : parseServerKeyPin(raw);
+    return serverKey === null
+      ? { ...stored, serverKey }
+      : { ...stored, serverKey, serverUrl: encryptedOrigin(stored.serverUrl) };
+  }
+
+  async function writeProfile(profile: ServerProfile): Promise<void> {
+    const json = serializeProfile(toStoredProfile(profile));
+    const serverKey = profile.mode === "direct" ? profile.serverKey : null;
+    if (serverKey !== null) {
+      await storage.setItem(serverKeyStorageKey(profile.id), serverKey);
+    }
+    await storage.setItem(profileStorageKey(profile.id), json);
+    if (serverKey === null) {
+      await storage.deleteItem(serverKeyStorageKey(profile.id));
+    }
   }
 
   async function writeIndex(index: ProfileIndex): Promise<void> {
@@ -143,10 +185,8 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
     const profiles: ServerProfile[] = [];
     let loadError: string | null = null;
     for (const id of index.ids) {
-      const profile = parseProfile(
-        await storage.getItem(profileStorageKey(id)),
-      );
-      if (profile && profile.id === id) {
+      const profile = await readProfile(id);
+      if (profile !== null) {
         profiles.push(profile);
       } else {
         loadError = `Saved server ${id} could not be read and was skipped.`;
@@ -195,13 +235,12 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
     listProfiles: () => state.profiles,
     addProfile(input) {
       return mutate(async () => {
-        const profile = serverProfileSchema.parse({
+        const profile: ServerProfile = {
           ...input,
           id: generateId(),
           createdAt: now(),
-        });
-        const json = serializeProfile(profile);
-        await storage.setItem(profileStorageKey(profile.id), json);
+        };
+        await writeProfile(profile);
         const profiles = [...state.profiles, profile];
         const activeProfileId = state.activeProfileId ?? profile.id;
         await writeIndex({ ids: profiles.map((p) => p.id), activeProfileId });
@@ -220,12 +259,17 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
         ) {
           throw new Error("Direct profiles have no connect handle/credential");
         }
-        if (existing.mode === "connect" && patch.access !== undefined) {
+        if (
+          existing.mode === "connect" &&
+          (patch.access !== undefined || patch.serverKey !== undefined)
+        ) {
           throw new Error("Connect profiles have no direct sign-in");
         }
-        const merged = { ...existing, ...withoutUndefined(patch) };
-        const profile = serverProfileSchema.parse(merged);
-        await storage.setItem(profileStorageKey(id), serializeProfile(profile));
+        const profile: ServerProfile = {
+          ...existing,
+          ...withoutUndefined(patch),
+        };
+        await writeProfile(profile);
         setState({
           ...state,
           profiles: state.profiles.map((p) => (p.id === id ? profile : p)),
@@ -245,6 +289,7 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
         await writeIndex({ ids: profiles.map((p) => p.id), activeProfileId });
         setState({ ...state, profiles, activeProfileId });
         await storage.deleteItem(profileStorageKey(id));
+        await storage.deleteItem(serverKeyStorageKey(id));
       });
     },
 

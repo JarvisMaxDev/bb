@@ -3,13 +3,17 @@ import {
   PROFILE_INDEX_STORAGE_KEY,
   createProfileStore,
   profileStorageKey,
+  serverKeyStorageKey,
 } from "./profile-store";
+import { PAIRED_KEY } from "../server-keys/fake-pinned-tls";
+import type { DirectServerProfile } from "./profile";
 import { createMemorySecureStorage } from "./secure-storage";
 
 function makeStore(storage = createMemorySecureStorage()) {
   let counter = 0;
   const store = createProfileStore({
     storage,
+    applyServerKeys: () => {},
     now: () => 1_700_000_000_000,
     generateId: () => `id-${++counter}`,
   });
@@ -21,6 +25,7 @@ const direct = {
   serverUrl: "http://127.0.0.1:20304",
   label: "Simulator",
   access: null,
+  serverKey: null,
 };
 const connect = {
   mode: "connect" as const,
@@ -58,6 +63,7 @@ describe("profile store", () => {
         label: "Laptop",
         createdAt: 1,
         access: null,
+        serverKey: null,
       },
     ]);
   });
@@ -183,6 +189,7 @@ describe("profile store", () => {
       }),
       [profileStorageKey("good")]: JSON.stringify({
         ...direct,
+        serverKey: undefined,
         id: "good",
         createdAt: 1,
       }),
@@ -219,5 +226,64 @@ describe("profile store", () => {
     expect(
       JSON.parse(storage.entries.get(PROFILE_INDEX_STORAGE_KEY)!).ids,
     ).toEqual([a.id, b.id, c.id]);
+  });
+
+  describe("server keys", () => {
+    const pinned = {
+      ...direct,
+      serverUrl: "https://192.168.1.20:38886",
+      serverKey: PAIRED_KEY,
+    };
+
+    it("keeps the key in its own record, so an older app still reads the profile", async () => {
+      const { store, storage } = makeStore();
+      const { id } = await store.addProfile(pinned);
+      expect(storage.entries.get(profileStorageKey(id))).not.toContain(
+        PAIRED_KEY,
+      );
+      expect(storage.entries.get(serverKeyStorageKey(id))).toBe(PAIRED_KEY);
+      const reopened = makeStore(storage).store;
+      expect((await reopened.load()).profiles).toEqual(store.listProfiles());
+      await store.removeProfile(id);
+      expect(storage.entries.has(serverKeyStorageKey(id))).toBe(false);
+    });
+
+    it("stays encrypted when the switch from HTTP was cut off after the key", async () => {
+      const storage = createMemorySecureStorage();
+      const { store } = makeStore(storage);
+      const plain = { ...direct, serverUrl: "http://192.168.1.20:38886" };
+      const { id } = await store.addProfile(plain);
+      const write = storage.setItem.bind(storage);
+      storage.setItem = async (key, value) => {
+        if (key === profileStorageKey(id)) throw new Error("killed");
+        await write(key, value);
+      };
+      await expect(
+        store.updateProfile(id, {
+          serverUrl: pinned.serverUrl,
+          serverKey: PAIRED_KEY,
+        }),
+      ).rejects.toThrow("killed");
+      expect((await makeStore(storage).store.load()).profiles[0]).toMatchObject(
+        { serverUrl: pinned.serverUrl, serverKey: PAIRED_KEY },
+      );
+    });
+
+    it("applies the keys before any screen learns about the profile", async () => {
+      const applied: (readonly DirectServerProfile[])[] = [];
+      const store = createProfileStore({
+        storage: createMemorySecureStorage(),
+        applyServerKeys: (profiles) => applied.push(profiles),
+      });
+      const seen: (string | null | undefined)[] = [];
+      store.subscribe(() => seen.push(applied.at(-1)?.[0]?.serverKey));
+      await store.load();
+      await store.addProfile(connect);
+      expect(applied.at(-1)).toEqual([]);
+      const { id } = await store.addProfile(pinned);
+      expect(seen.at(-1)).toBe(PAIRED_KEY);
+      await store.removeProfile(id);
+      expect(applied.at(-1)).toEqual([]);
+    });
   });
 });

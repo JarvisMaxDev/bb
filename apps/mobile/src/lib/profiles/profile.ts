@@ -28,20 +28,23 @@ const connectServerProfileSchema = profileBaseSchema
   })
   .strict();
 
-export const serverProfileSchema = z.discriminatedUnion("mode", [
+export const storedServerProfileSchema = z.discriminatedUnion("mode", [
   directServerProfileSchema,
   connectServerProfileSchema,
 ]);
 
 export type DirectServerAccess = z.infer<typeof directServerAccessSchema>;
-export type DirectServerProfile = z.infer<typeof directServerProfileSchema>;
+export type StoredServerProfile = z.infer<typeof storedServerProfileSchema>;
+export type DirectServerProfile = z.infer<typeof directServerProfileSchema> & {
+  serverKey: string | null;
+};
 export type ConnectServerProfile = z.infer<typeof connectServerProfileSchema>;
-export type ServerProfile = z.infer<typeof serverProfileSchema>;
+export type ServerProfile = DirectServerProfile | ConnectServerProfile;
 export type NewServerProfile =
   | Omit<DirectServerProfile, "id" | "createdAt">
   | Omit<ConnectServerProfile, "id" | "createdAt">;
 
 export type ServerProfilePatch = Partial<
   Pick<ConnectServerProfile, "label" | "serverUrl" | "handle" | "credential"> &
-    Pick<DirectServerProfile, "access">
+    Pick<DirectServerProfile, "access" | "serverKey">
 >;

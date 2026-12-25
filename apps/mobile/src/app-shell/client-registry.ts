@@ -1,5 +1,9 @@
 import { createTicketSocketFactory } from "@/lib/device-auth";
-import { getDeviceAuthRegistry, getProfileStore } from "@/lib/native";
+import {
+  getDeviceAuthRegistry,
+  getProfileStore,
+  getServerKeyGuard,
+} from "@/lib/native";
 import { createServerMovedProfileHandler } from "@/lib/profiles/server-moved";
 import {
   createProfileClientRegistry,
@@ -23,7 +27,14 @@ export function getAppProfileClientRegistry(): ProfileClientRegistry {
         fetch: (input, init) => deviceAuth.fetch(input, init),
         realtime: {
           socketFactory: createTicketSocketFactory({
-            resolveUrl: (url) => deviceAuth.socketUrlResolver(url),
+            resolveUrl: (url) => {
+              try {
+                getServerKeyGuard().assertEncrypted(url);
+              } catch (error) {
+                return Promise.reject(error);
+              }
+              return deviceAuth.socketUrlResolver(url);
+            },
           }),
         },
       },

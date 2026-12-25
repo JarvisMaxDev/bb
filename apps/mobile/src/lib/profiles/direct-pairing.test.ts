@@ -8,8 +8,12 @@ import type { DeviceAccessRecord } from "../device-auth";
 import {
   adoptDirectDevice,
   checkDirectServer,
+  checkServerAsIs,
   pairDirectServer,
+  pairUnknownServer,
 } from "./direct-pairing";
+import { OTHER_KEY, PAIRED_KEY } from "../server-keys/fake-pinned-tls";
+import type { PairingTls } from "../server-keys";
 
 function server() {
   return createFakeDpopServer({ validCode: "ABCDE-FGHJK", now: Date.now });
@@ -18,7 +22,7 @@ function server() {
 describe("direct server sign-in", () => {
   it("asks for a code when the server refuses an unsigned probe", async () => {
     const fake = server();
-    expect(await checkDirectServer(FAKE_SERVER_URL, fake.fetch)).toMatchObject({
+    expect(await checkServerAsIs(FAKE_SERVER_URL, fake.fetch)).toMatchObject({
       kind: "needs-code",
       serverUrl: FAKE_SERVER_URL,
     });
@@ -28,6 +32,7 @@ describe("direct server sign-in", () => {
     const fake = server();
     const result = await pairDirectServer({
       serverUrl: FAKE_SERVER_URL,
+      serverKey: null,
       code: "abcde fghjk".toUpperCase().replace(" ", "-"),
       label: "bb mobile on test",
       crypto: nodeDeviceCrypto,
@@ -49,6 +54,7 @@ describe("direct server sign-in", () => {
     expect(
       await pairDirectServer({
         serverUrl: FAKE_SERVER_URL,
+        serverKey: null,
         code: "WRONG-CODE0",
         label: "bb mobile on test",
         crypto: nodeDeviceCrypto,
@@ -93,5 +99,148 @@ describe("direct server sign-in", () => {
     });
     expect(device?.credentialId).toBe("acc_phone");
     expect(written.get("acc_phone")).toEqual(device);
+  });
+});
+
+const ENCRYPTED_URL = FAKE_SERVER_URL.replace("http:", "https:");
+
+function identity(
+  over: Partial<Awaited<ReturnType<PairingTls["readServerIdentity"]>>> = {},
+): Pick<PairingTls, "readServerIdentity"> {
+  return {
+    readServerIdentity: async () => ({
+      serverKey: PAIRED_KEY,
+      certificateTrusted: false,
+      identifiesAsBb: true,
+      ...over,
+    }),
+  };
+}
+
+const blockedTls: Pick<PairingTls, "readServerIdentity"> = {
+  readServerIdentity: async () => {
+    throw new Error("connection reset");
+  },
+};
+
+const offline = async (): Promise<Response> => {
+  throw new Error("offline");
+};
+
+describe("choosing how to reach a direct server", () => {
+  const check = (over: Partial<Parameters<typeof checkDirectServer>[0]>) =>
+    checkDirectServer({
+      serverUrl: FAKE_SERVER_URL,
+      savedKey: null,
+      fetchImpl: server().fetch,
+      tls: identity(),
+      ...over,
+    });
+
+  it("prefers encryption when the port offers it", async () => {
+    const fake = server();
+    expect(await check({ fetchImpl: fake.fetch })).toMatchObject({
+      kind: "needs-code",
+      serverUrl: ENCRYPTED_URL,
+      encryption: "server-key",
+    });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("asks before using a server that answers only without encryption", async () => {
+    expect(await check({ tls: blockedTls })).toMatchObject({
+      kind: "needs-plain-http",
+      serverUrl: FAKE_SERVER_URL,
+    });
+  });
+
+  it("does not offer plain HTTP when nothing answers there", async () => {
+    expect(await check({ tls: blockedTls, fetchImpl: offline })).toMatchObject({
+      kind: "failed",
+    });
+  });
+
+  it.each([FAKE_SERVER_URL, ENCRYPTED_URL])(
+    "never falls back to plain HTTP for a known key (%s)",
+    async (serverUrl) => {
+      const fake = server();
+      const result = await check({
+        serverUrl,
+        savedKey: PAIRED_KEY,
+        fetchImpl: fake.fetch,
+        tls: blockedTls,
+      });
+      expect(result).toMatchObject({
+        kind: "failed",
+        message: expect.stringContaining("does not connect without encryption"),
+      });
+      expect(fake.calls).toEqual([]);
+    },
+  );
+
+  it("keeps the ordinary path for a certificate the phone trusts", async () => {
+    expect(
+      await check({
+        serverUrl: ENCRYPTED_URL,
+        tls: { readServerIdentity: offline as never },
+      }),
+    ).toMatchObject({ kind: "needs-code", encryption: "system" });
+  });
+});
+
+describe("pairing with a server of unknown key", () => {
+  function pair(over: {
+    proves: boolean;
+    savedKey?: string | null;
+    serverKey?: string | null;
+  }) {
+    const fake = server();
+    const keys: string[] = [];
+    const tls: PairingTls = {
+      ...identity({
+        serverKey: over.serverKey === undefined ? PAIRED_KEY : over.serverKey,
+      }),
+      fetchWithKey(serverKey) {
+        keys.push(serverKey);
+        return fake.fetch;
+      },
+      serverProvesCode: async () => over.proves,
+    };
+    const result = pairUnknownServer({
+      serverUrl: ENCRYPTED_URL,
+      savedKey: over.savedKey ?? null,
+      code: "ABCDE-FGHJK",
+      label: "bb mobile on test",
+      crypto: nodeDeviceCrypto,
+      tls,
+    });
+    return { calls: fake.calls, keys, result };
+  }
+
+  it("redeems the code only over the key that proved it", async () => {
+    const { calls, keys, result } = pair({ proves: true });
+    expect(await result).toMatchObject({
+      kind: "ready",
+      serverKey: PAIRED_KEY,
+      device: { credentialId: "acc_phone" },
+    });
+    expect(keys).toEqual([PAIRED_KEY]);
+    expect(calls[0]).toBe("POST /api/v1/access/pairings/redeem");
+  });
+
+  it.each([
+    { proves: false, message: "could not prove" },
+    { proves: false, savedKey: OTHER_KEY, message: "not the bb this phone" },
+    { proves: true, serverKey: null, message: "could not prove" },
+  ])("does not send the code to $message", async ({ message, ...over }) => {
+    const { calls, result } = pair(over);
+    expect(await result).toMatchObject({
+      kind: "needs-code",
+      message: expect.stringContaining(message),
+    });
+    expect((await result) as { message: string }).toMatchObject({
+      message: expect.stringContaining("The code was not sent."),
+    });
+    expect(calls).toEqual([]);
   });
 });

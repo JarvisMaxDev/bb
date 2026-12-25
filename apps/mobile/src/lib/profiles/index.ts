@@ -10,8 +10,18 @@ export { probeServer } from "./probe";
 export {
   adoptDirectDevice,
   checkDirectServer,
+  checkServerAsIs,
   pairDirectServer,
+  pairUnknownServer,
   type DirectServerCheck,
 } from "./direct-pairing";
+export {
+  parseServerLink,
+  planServerSave,
+  savedServerKey,
+  serverLinkFromParams,
+  type AddServerSource,
+  type ServerLink,
+} from "./server-link";
 export { type ProfileStoreStatus } from "./profile-store";
 export { useProfileStoreState } from "./use-profile-store";
