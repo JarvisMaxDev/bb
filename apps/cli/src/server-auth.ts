@@ -4,6 +4,7 @@ import { BbHttpError } from "@bb/sdk";
 import { createDpopProof, createNodeDpopSigner } from "@bb/sdk/node";
 import { z } from "zod";
 import { resolveCliDataDir } from "./cli-error-log.js";
+import { fetchForSignIn, trustedServerKey } from "./server-connection.js";
 import {
   forgetServerCredential,
   readServerCredential,
@@ -46,22 +47,26 @@ async function renewDeviceToken(
   credential: StoredServerCredential,
 ): Promise<StoredServerCredential> {
   const url = `${serverUrl}/api/v1/access/token`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      authorization: `DPoP ${credential.accessToken}`,
-      dpop: await createDpopProof({
-        signer: createNodeDpopSigner(credential.privateJwk),
-        method: "POST",
-        url,
-      }),
+  const response = await fetchForSignIn(
+    url,
+    {
+      method: "POST",
+      headers: {
+        authorization: `DPoP ${credential.accessToken}`,
+        dpop: await createDpopProof({
+          signer: createNodeDpopSigner(credential.privateJwk),
+          method: "POST",
+          url,
+        }),
+      },
     },
-  });
+    await trustedServerKey(url),
+  );
   if (response.status === 401) {
     const rawBody: unknown = await response.json().catch(() => null);
     const body = errorCodeSchema.safeParse(rawBody);
     if (body.success && body.data.code === "unauthenticated") {
-      forgetServerCredential(serverUrl);
+      await forgetServerCredential(serverUrl);
       throw new BbHttpError({
         status: 401,
         code: body.data.code,
@@ -86,7 +91,7 @@ async function renewDeviceToken(
   }
   const renewed = renewResponseSchema.parse(await response.json());
   const next = { ...credential, ...renewed };
-  saveServerCredential(serverUrl, next);
+  await saveServerCredential(serverUrl, next);
   return next;
 }
 
@@ -122,6 +127,7 @@ export async function deviceRequestHeaders(
 export async function websocketHeaders(
   url: string,
 ): Promise<Record<string, string>> {
+  await trustedServerKey(url);
   const auth = resolveServerAuthorization(url);
   switch (auth.kind) {
     case "none":

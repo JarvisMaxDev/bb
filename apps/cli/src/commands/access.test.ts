@@ -6,6 +6,7 @@ import { generateDpopPrivateJwk } from "@bb/sdk/node";
 import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCliBbSdk } from "../client.js";
+import { pinServerKey, readPinnedServerKey } from "../pinned-servers.js";
 import {
   readServerCredential,
   saveServerCredential,
@@ -16,8 +17,8 @@ const SERVER_URL = "https://server.example";
 
 let dataDir = "";
 
-function seedExpiringCredential(): void {
-  saveServerCredential(SERVER_URL, {
+async function seedExpiringCredential(): Promise<void> {
+  await saveServerCredential(SERVER_URL, {
     privateJwk: generateDpopPrivateJwk(),
     accessToken: "bbt_expired",
     accessTokenExpiresAt: Date.now() + 10_000,
@@ -26,10 +27,13 @@ function seedExpiringCredential(): void {
   });
 }
 
-async function runAccessCommand(args: string[]): Promise<void> {
+async function runAccessCommand(
+  args: string[],
+  serverUrl = SERVER_URL,
+): Promise<void> {
   const program = new Command();
   program.exitOverride();
-  registerAccessCommands(program, () => SERVER_URL);
+  registerAccessCommands(program, () => serverUrl);
   await program.parseAsync(["node", "bb", ...args]);
 }
 
@@ -55,7 +59,7 @@ describe("bb access logout with renewal 401", () => {
   });
 
   it("succeeds and emits JSON when token renewal returns 401 unauthenticated", async () => {
-    seedExpiringCredential();
+    await seedExpiringCredential();
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -80,7 +84,7 @@ describe("bb access logout with renewal 401", () => {
   });
 
   it("prints signed out message when token renewal returns 401 unauthenticated", async () => {
-    seedExpiringCredential();
+    await seedExpiringCredential();
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -99,7 +103,7 @@ describe("bb access logout with renewal 401", () => {
   });
 
   it("succeeds and emits JSON when token renewal returns a non-JSON 401 response", async () => {
-    seedExpiringCredential();
+    await seedExpiringCredential();
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -123,8 +127,63 @@ describe("bb access logout with renewal 401", () => {
     });
   });
 
+  it.each([SERVER_URL, "http://server.example:443"])(
+    "forgets a pinned server that no longer answers, and says so (%s)",
+    async (configuredUrl) => {
+      await seedExpiringCredential();
+      await saveServerCredential(
+        "https://old-address.example",
+        readServerCredential(SERVER_URL)!,
+      );
+      await pinServerKey(SERVER_URL, "key");
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          throw new TypeError("fetch failed");
+        }),
+      );
+
+      await runAccessCommand(["access", "logout"], configuredUrl);
+
+      expect(readServerCredential(SERVER_URL)).toBeNull();
+      expect(readServerCredential("https://old-address.example")).toBeNull();
+      expect(readPinnedServerKey(SERVER_URL)).toBeNull();
+      expect(console.log).toHaveBeenCalledWith(
+        expect.stringMatching(/that bb was not told.*fetch failed/u),
+      );
+    },
+  );
+
+  it("keeps a pinned sign-in when the server answers with an error", async () => {
+    await seedExpiringCredential();
+    await pinServerKey(SERVER_URL, "key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("busy", { status: 503 })),
+    );
+
+    await expect(runAccessCommand(["access", "logout"])).rejects.toThrow();
+
+    expect(readServerCredential(SERVER_URL)).not.toBeNull();
+    expect(readPinnedServerKey(SERVER_URL)).toBe("key");
+  });
+
+  it("keeps the sign-in to a server without a pinned key that does not answer", async () => {
+    await seedExpiringCredential();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("fetch failed");
+      }),
+    );
+
+    await expect(runAccessCommand(["access", "logout"])).rejects.toThrow();
+
+    expect(readServerCredential(SERVER_URL)).not.toBeNull();
+  });
+
   it("preserves user-friendly BbHttpError details for non-logout callers on 401 renewal failure", async () => {
-    seedExpiringCredential();
+    await seedExpiringCredential();
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -149,7 +208,7 @@ describe("bb access logout with renewal 401", () => {
   });
 
   it("throws BbHttpError without forgetting credential on non-JSON 401 proxy response", async () => {
-    seedExpiringCredential();
+    await seedExpiringCredential();
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -175,7 +234,7 @@ describe("bb access logout with renewal 401", () => {
   });
 
   it("explains a server-rejected renewal with the server's message and keeps the credential", async () => {
-    seedExpiringCredential();
+    await seedExpiringCredential();
     vi.stubGlobal(
       "fetch",
       vi.fn(

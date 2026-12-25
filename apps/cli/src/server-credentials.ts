@@ -1,9 +1,12 @@
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { dpopPrivateJwkSchema } from "@bb/sdk/node";
 import { z } from "zod";
 import { resolveCliDataDir } from "./cli-error-log.js";
+import {
+  withOwnerOnlyJsonLock,
+  writeOwnerOnlyJson,
+} from "./owner-only-json.js";
 
 const SERVER_CREDENTIALS_FILE_NAME = "server-credentials.json";
 
@@ -38,8 +41,11 @@ function readCredentialsFile(path: string): ServerCredentialsFile {
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
-  } catch {
-    return { version: 2, servers: {} };
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return { version: 2, servers: {} };
+    }
+    throw error;
   }
   const parsed = serverCredentialsFileSchema.safeParse(JSON.parse(raw));
   if (!parsed.success) {
@@ -51,16 +57,11 @@ function readCredentialsFile(path: string): ServerCredentialsFile {
 }
 
 function writeCredentialsFile(path: string, file: ServerCredentialsFile): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporaryPath = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporaryPath, `${JSON.stringify(file, null, 2)}\n`, {
-    mode: 0o600,
-  });
-  renameSync(temporaryPath, path);
+  writeOwnerOnlyJson(path, file);
 }
 
 export function serverOrigin(serverUrl: string): string {
-  return new URL(serverUrl).origin;
+  return new URL(serverUrl.replace(/^ws(?=s?:)/iu, "http")).origin;
 }
 
 export function readServerCredential(
@@ -74,23 +75,30 @@ export function saveServerCredential(
   serverUrl: string,
   credential: StoredServerCredential,
   path: string = serverCredentialsPath(),
-): void {
-  const file = readCredentialsFile(path);
-  writeCredentialsFile(path, {
-    version: 2,
-    servers: { ...file.servers, [serverOrigin(serverUrl)]: credential },
+): Promise<void> {
+  return withOwnerOnlyJsonLock(path, () => {
+    const file = readCredentialsFile(path);
+    writeCredentialsFile(path, {
+      version: 2,
+      servers: { ...file.servers, [serverOrigin(serverUrl)]: credential },
+    });
   });
 }
 
-export function forgetServerCredential(
+export async function forgetServerCredential(
   serverUrl: string,
   path: string = serverCredentialsPath(),
-): boolean {
-  const file = readCredentialsFile(path);
+): Promise<boolean> {
   const origin = serverOrigin(serverUrl);
-  if (file.servers[origin] === undefined) return false;
-  const servers = { ...file.servers };
-  delete servers[origin];
-  writeCredentialsFile(path, { version: 2, servers });
-  return true;
+  if (readServerCredential(serverUrl, path) === null) return false;
+  return withOwnerOnlyJsonLock(path, () => {
+    const servers = { ...readCredentialsFile(path).servers };
+    const forgotten = servers[origin];
+    if (forgotten === undefined) return false;
+    for (const [address, { credentialId }] of Object.entries(servers)) {
+      if (credentialId === forgotten.credentialId) delete servers[address];
+    }
+    writeCredentialsFile(path, { version: 2, servers });
+    return true;
+  });
 }

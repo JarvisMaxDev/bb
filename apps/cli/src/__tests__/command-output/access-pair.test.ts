@@ -56,6 +56,24 @@ describe("bb access pair", () => {
     expect(await pair({ serverUrl, encryptedUrls: [] })).toBeNull();
   });
 
+  it("prints no link for a server that is too old to report one", async () => {
+    stubServerApi({
+      "v1.access.pairings.$post": vi.fn(async () => ({
+        code: "ABCDE-FGHJK",
+        expiresAt: 1,
+      })),
+      "v1.system.config.$get": vi.fn(async () => ({
+        generalSettings: {},
+        serverAccess: { localNetwork: { addresses: ["192.168.1.5"] } },
+      })),
+    });
+    await runCommand(["access", "pair", "--json"], (program) =>
+      registerAccessCommands(program, () => "http://127.0.0.1:38886"),
+    );
+    const output = vi.mocked(console.log).mock.calls.at(-1)?.[0];
+    expect(JSON.parse(String(output)).link).toBeNull();
+  });
+
   it("leaves the key out for other addresses and over unencrypted HTTP", async () => {
     expect(
       await pair({

@@ -27,7 +27,7 @@ describe("server credentials", () => {
   it("hands a token only to the exact origin it was signed in at", async () => {
     const path = await credentialsPath();
     const privateJwk = generateDpopPrivateJwk();
-    saveServerCredential(
+    await saveServerCredential(
       "https://box.tail1234.ts.net/some/path",
       {
         privateJwk,
@@ -53,9 +53,9 @@ describe("server credentials", () => {
       expect((await stat(path)).mode & 0o777).toBe(0o600);
     }
 
-    expect(forgetServerCredential("https://box.tail1234.ts.net", path)).toBe(
-      true,
-    );
+    expect(
+      await forgetServerCredential("https://box.tail1234.ts.net", path),
+    ).toBe(true);
     expect(
       readServerCredential("https://box.tail1234.ts.net", path),
     ).toBeNull();

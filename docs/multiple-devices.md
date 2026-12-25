@@ -66,9 +66,33 @@ Local network" for those using it.
 
 The route opens only while **Require sign-in** is on (see
 [Sign in](#sign-in)); until then its status says to turn it on, and bb does not
-listen on the network. Devices on that network sign in, but the traffic is
-plain HTTP that anyone on the network can read. Add it only for a network you
-trust, and never on public Wi-Fi.
+listen on the network.
+
+The same port accepts two kinds of connection:
+
+- **Encrypted (TLS).** bb makes one key and certificate on its first start and
+  keeps them in `<data dir>/server-key` (mode 0600), so they survive restarts
+  and address changes. No certificate authority vouches for it. Instead a
+  device remembers the key when it signs in and from then on talks only to a
+  server that holds it. The `bb` CLI connects this way.
+- **Unencrypted HTTP.** Browsers, the mobile and desktop apps, other machines
+  and older CLI versions still use `http://<LAN address>:38886`. They sign in,
+  but anyone on the network can read that traffic. Add the route only on a
+  network you trust, and never on public Wi-Fi.
+
+Turn off **Allow unencrypted HTTP** on the Local network row (or run
+`bb settings general localNetworkPlainHttpEnabled false`) to refuse unencrypted
+connections from the network. Open ones close at once, and phones, desktop apps
+and other machines can't use the route until they support encryption. A browser
+can still open `https://<LAN address>:38886` after a certificate warning. The
+server computer itself is never affected. The switch keeps working after you
+remove the route, which matters when bb listens on `0.0.0.0`. A device that is itself on
+unencrypted HTTP can't turn the setting off, because it would cut itself off.
+
+A new `server-key` file means a new server to every device: they refuse it and
+have to pair again. If the file is damaged bb does not start and says so;
+restore it from a backup, or delete it to make a new key. Moving bb to another
+computer does not carry the key over.
 
 Every route is optional and each keeps its own trust boundary: the local
 network trusts the network, the Tailscale route trusts the tailnet's ACLs, a
@@ -127,7 +151,7 @@ What each client uses:
 | bb desktop app on the server machine                                        | a browser session it creates from the local token                               | none                                                                                                               |
 | A browser on the server machine                                             | an HttpOnly session cookie                                                      | open the sign-in link `npx bb-app` prints at startup, or run `bb access pair --open`                               |
 | A browser elsewhere (LAN, Tailscale, reverse proxy)                         | an HttpOnly session cookie                                                      | enter a pairing code                                                                                               |
-| bb mobile app, desktop app on a remote server, `bb` CLI on another computer | a token bound to a key that never leaves the device (DPoP)                      | enter a pairing code; `bb access login --code <code>` for the CLI                                                  |
+| bb mobile app, desktop app on a remote server, `bb` CLI on another computer | a token bound to a key that never leaves the device (DPoP)                      | enter a pairing code; `bb access login "<link>"` or `--code <code>` for the CLI                                    |
 | Execution machines                                                          | their machine key                                                               | none: the daemon's loopback proxy signs agents' `bb` commands in                                                   |
 | A browser bb connect signed in                                              | the bb connect gate's verdict                                                   | bb account sign-in                                                                                                 |
 
@@ -148,7 +172,34 @@ tokens last an hour, and a token copied off the network is useless without the
 device's key. The bb mobile app's and desktop app's web views get a cookie that
 lasts at most an hour and is renewed by the app with its key.
 
-A sign-in made over HTTPS (Tailscale Serve, a TLS reverse proxy) is never
+To sign a `bb` CLI in over an encrypted local network connection, copy the
+sign-in link from Settings → Devices or `bb access pair` on the server computer
+and run `bb access login "<link>"`. The link carries the server's key, so the
+CLI sends the code only to that server. With just the code, run
+`BB_SERVER_URL=http://<LAN address>:38886 bb access login --code <code>`: the
+server first proves that it knows the code, without either side sending it, and
+the CLI stops if the proof is missing or was made for another key.
+
+There is one gap. If the address has a certificate that the CLI's computer
+already trusts and no key is pinned there, the CLI accepts the certificate
+instead of asking for a proof. A company proxy that decrypts HTTPS with its own
+root certificate can then read a typed code. The link prevents that, because it
+carries the key. When a pinned address answers with another key, a trusted
+certificate changes nothing: the CLI keeps the old key and sends the code only
+after the proof. If you put bb behind a proxy on purpose, forget the old key
+with `BB_SERVER_URL=https://<address> bb access logout` and sign in again. That
+also works when nothing answers there any more.
+
+Afterwards set `BB_SERVER_URL=https://<LAN address>:38886`. The CLI refuses
+`http://` for that address, refuses a server with another key, and recognizes
+its server at a new address. `bb access login --allow-http` signs in
+unencrypted to a bb that is too old for encryption; it still uses encryption
+when the server offers it, and never goes unencrypted to an address with a
+pinned key. Settings leaves the key out of links on a page that was itself
+opened over unencrypted HTTP, where it could have been replaced.
+
+A sign-in made over HTTPS (Tailscale Serve, a TLS reverse proxy, the encrypted
+local network) is never
 accepted over plain HTTP: the browser cookie is `Secure`, the server refuses it
 on an HTTP request, and the CLI sends a token only to the exact origin it signed
 in at. After ten wrong codes within five minutes, bb answers further wrong

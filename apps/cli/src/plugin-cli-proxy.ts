@@ -3,7 +3,6 @@ import {
   resolveContextProjectId,
   resolveContextThreadId,
 } from "./context-env.js";
-import { getGlobalDispatcher, type Dispatcher } from "undici";
 import { cliFetch } from "./client.js";
 
 export interface PluginCliContributionEntry {
@@ -367,16 +366,6 @@ async function writePluginCliOutput(
 }
 
 export const PLUGIN_CLI_HEADERS_TIMEOUT_MS = 65 * 60 * 1000;
-function getPluginCliDispatcher(): Dispatcher {
-  return getGlobalDispatcher().compose(
-    (dispatch) => (options, handler) =>
-      dispatch(
-        { ...options, headersTimeout: PLUGIN_CLI_HEADERS_TIMEOUT_MS },
-        handler,
-      ),
-  );
-}
-
 export async function runPluginCliCommand(
   baseUrl: string,
   pluginId: string,
@@ -410,7 +399,7 @@ export async function runPluginCliCommand(
         ...(threadId ? { threadId } : {}),
         ...(projectId ? { projectId } : {}),
       }),
-      dispatcher: getPluginCliDispatcher(),
+      headersTimeoutMs: PLUGIN_CLI_HEADERS_TIMEOUT_MS,
     },
   );
   const result = (await response.json().catch(() => null)) as {

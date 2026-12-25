@@ -7,14 +7,12 @@ import {
   type TerminalCreateScope,
   type TerminalListScope,
 } from "@bb/sdk";
-import { createNodeWebsocketFactory } from "@bb/sdk/node-websocket";
-import { websocketHeaders } from "../server-auth.js";
 import {
   terminalServerMessageSchema,
   type TerminalSession,
 } from "@bb/server-contract";
 import { action, CliExitError, CliUsageError } from "../action.js";
-import { createCliBbSdk } from "../client.js";
+import { cliWebsocket, createCliBbSdk } from "../client.js";
 import {
   outputJson,
   printJsonResult,
@@ -23,6 +21,8 @@ import {
 import { terminalScopeHint } from "../context-hints.js";
 import { durationHelp, parseDurationMs } from "../duration.js";
 import { columnWidths, printBorderlessTable } from "../table.js";
+import { explainConnectionError } from "../server-connection.js";
+import { getErrorMessage } from "./helpers.js";
 import { resolveMachineHostId, resolveMachineTargetOption } from "./machine.js";
 import {
   DEFAULT_TERMINAL_WAIT_MAX_OUTPUT_BYTES,
@@ -766,7 +766,7 @@ async function attachTerminal(args: {
     throw new Error("Attach requires an interactive terminal");
   }
 
-  const socket = createNodeWebsocketFactory({ headers: websocketHeaders })(
+  const socket = cliWebsocket(
     terminalWebsocketUrl({
       baseUrl: args.baseUrl,
       terminalId: args.terminalId,
@@ -804,7 +804,14 @@ async function attachTerminal(args: {
       process.stdin.resume();
       onResize();
     };
-    socket.onerror = () => reject(new Error("Terminal websocket failed"));
+    socket.onerror = (error) =>
+      reject(
+        error === undefined
+          ? new Error("Terminal websocket failed")
+          : new Error(
+              `Terminal websocket failed: ${getErrorMessage(explainConnectionError(error))}`,
+            ),
+      );
     socket.onclose = () => resolve();
     socket.onmessage = (event) => {
       const message = terminalServerMessageSchema.parse(

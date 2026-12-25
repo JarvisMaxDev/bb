@@ -82,6 +82,7 @@ const PLACEHOLDER_BY_OPTION: Record<string, string> = {
 };
 
 const ARGUMENTS_BY_COMMAND: Record<string, readonly string[]> = {
+  "access login": [`${SERVER_URL}/pair#code=ABCD-EFGH-JKMN-PQRS`],
   "browser import-cookies": [
     "--host",
     IDS.host,

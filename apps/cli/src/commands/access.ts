@@ -1,12 +1,10 @@
-import { hostname } from "node:os";
 import { isLoopbackHostname } from "@bb/config/loopback";
 import {
   formatPairingLink,
   pairingLinkTarget,
   type PairingLinkTarget,
 } from "@bb/config/server-key-pin";
-import { BbHttpError, type AccessCredential, type BbSdk } from "@bb/sdk";
-import { createNodeDpopSigner, generateDpopPrivateJwk } from "@bb/sdk/node";
+import { BbHttpError, type BbSdk } from "@bb/sdk";
 import { ACCESS_SIGN_IN_THIS_DEVICE_FIRST_ERROR_CODE } from "@bb/server-contract";
 import { Command } from "commander";
 import { action } from "../action.js";
@@ -15,10 +13,17 @@ import { outputJson } from "../command-result.js";
 import {
   forgetServerCredential,
   readServerCredential,
-  saveServerCredential,
-  serverCredentialsPath,
   serverOrigin,
 } from "../server-credentials.js";
+import { readPinnedServerKey, unpinServer } from "../pinned-servers.js";
+import { getErrorMessage } from "./helpers.js";
+import {
+  encryptedOrigin,
+  trustedServerKey,
+  UntrustedServerError,
+} from "../server-connection.js";
+import { signIn, signInOverCurrentConnection } from "../server-sign-in.js";
+import { localNetworkEncryption } from "../local-network-encryption.js";
 import { openUrlInBrowser } from "../open-url.js";
 import { columnWidths, printBorderlessTable } from "../table.js";
 
@@ -32,7 +37,8 @@ interface PairOptions extends JsonOptions {
 }
 
 interface LoginOptions extends JsonOptions {
-  code: string;
+  allowHttp?: boolean;
+  code?: string;
   label?: string;
 }
 
@@ -51,40 +57,49 @@ async function pairingLinkTargetFor(
   opts: PairOptions,
 ): Promise<PairingLinkTarget | null> {
   const origin = opts.url ?? (opts.open ? serverUrl : undefined);
-  const { generalSettings, serverAccess } = await sdk.system.config();
+  const encryption = localNetworkEncryption(await sdk.system.config());
   return pairingLinkTarget({
     connectionTrusted: isTrustedConnection(serverUrl),
-    localNetwork: serverAccess.localNetwork,
+    localNetwork: encryption,
     origin: origin === undefined ? null : new URL(origin).origin,
-    plainHttpEnabled: generalSettings.localNetworkPlainHttpEnabled,
+    plainHttpEnabled: encryption.plainHttpEnabled,
   });
 }
 
-async function signInWithPairingCode(
+interface SignOutResult {
+  signedOut: boolean;
+  untoldBecause: string | null;
+}
+
+function isUnreachable(error: unknown): boolean {
+  for (let current = error; current instanceof Error; current = current.cause) {
+    if (current instanceof TypeError || current.name === "TimeoutError") {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function signOutOfServer(
   serverUrl: string,
-  code: string,
-  label: string | undefined,
-): Promise<{ server: string; credential: AccessCredential; storedIn: string }> {
-  const privateJwk = generateDpopPrivateJwk();
-  const result = await createCliBbSdk(serverUrl).experimental_access.pairDevice(
-    {
-      code,
-      label: label ?? `bb CLI on ${hostname()}`,
-      signer: createNodeDpopSigner(privateJwk),
-    },
-  );
-  saveServerCredential(serverUrl, {
-    privateJwk,
-    accessToken: result.accessToken,
-    accessTokenExpiresAt: result.accessTokenExpiresAt,
-    credentialId: result.credential.id,
-    label: result.credential.label,
-  });
-  return {
-    server: serverOrigin(serverUrl),
-    credential: result.credential,
-    storedIn: serverCredentialsPath(),
-  };
+  pinned: boolean,
+): Promise<SignOutResult> {
+  try {
+    const { signedOut } =
+      await createCliBbSdk(serverUrl).experimental_access.signOut();
+    return { signedOut, untoldBecause: null };
+  } catch (error) {
+    if (error instanceof BbHttpError && error.status === 401) {
+      return { signedOut: false, untoldBecause: null };
+    }
+    if (
+      error instanceof UntrustedServerError ||
+      (pinned && isUnreachable(error))
+    ) {
+      return { signedOut: false, untoldBecause: getErrorMessage(error) };
+    }
+    throw error;
+  }
 }
 
 function describeRequireSignIn(requireSignIn: boolean): string {
@@ -130,9 +145,7 @@ export function registerAccessCommands(
         if (outputJson(opts, { ...pairing, link })) return;
         console.log(`Pairing code: ${pairing.code}`);
         console.log(`Expires: ${formatTime(pairing.expiresAt)}`);
-        console.log(
-          "Open bb on the other device and enter this code, or run `bb access login --code <code>` there.",
-        );
+        console.log("Open bb on the other device and enter this code.");
         if (link !== null) console.log(`Sign-in link: ${link}`);
         if (target !== null && target.serverKey !== null) {
           console.log(
@@ -143,25 +156,42 @@ export function registerAccessCommands(
     );
 
   access
-    .command("login")
+    .command("login [link]")
     .description(
-      "Sign this CLI in to the server at BB_SERVER_URL with a pairing code",
+      "Sign this CLI in to another computer's bb with the sign-in link from `bb access pair` or Settings → Devices, or to BB_SERVER_URL with --code. The connection is encrypted, and the CLI remembers the server's key",
     )
-    .requiredOption("--code <code>", "Pairing code from `bb access pair`")
+    .option("--code <code>", "Pairing code, instead of a link")
     .option("--label <label>", "Name shown in the signed-in devices list")
+    .option(
+      "--allow-http",
+      "Sign in over unencrypted HTTP if the server offers no encryption",
+    )
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (opts: LoginOptions) => {
-        const summary = await signInWithPairingCode(
-          getUrl(),
-          opts.code,
-          opts.label,
-        );
+      action(async (link: string | undefined, opts: LoginOptions) => {
+        const serverUrl = getUrl();
+        const summary = await signIn({
+          allowHttp: opts.allowHttp === true,
+          code: opts.code,
+          label: opts.label,
+          link,
+          serverUrl,
+        });
         if (outputJson(opts, summary)) return;
         console.log(
           `Signed in to ${summary.server} as "${summary.credential.label}" (${summary.credential.id}).`,
         );
+        if (summary.serverKey !== null) {
+          console.log(
+            `The connection is encrypted. This CLI now accepts only server key ${summary.serverKey} there.`,
+          );
+        }
         console.log(`The sign-in is stored in ${summary.storedIn}.`);
+        if (serverOrigin(serverUrl) !== summary.server) {
+          console.log(
+            `Set BB_SERVER_URL=${summary.server} to use this bb from this computer.`,
+          );
+        }
       }),
     );
 
@@ -173,25 +203,33 @@ export function registerAccessCommands(
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (opts: JsonOptions) => {
-        const serverUrl = getUrl();
+        const configuredUrl = getUrl();
+        const serverUrl =
+          readPinnedServerKey(configuredUrl) === null
+            ? configuredUrl
+            : encryptedOrigin(configuredUrl);
+        await trustedServerKey(serverUrl);
         const hadCredential = readServerCredential(serverUrl) !== null;
-        const result = await createCliBbSdk(serverUrl)
-          .experimental_access.signOut()
-          .catch((error: unknown) => {
-            if (error instanceof BbHttpError && error.status === 401) {
-              return { signedOut: false };
-            }
-            throw error;
-          });
-        const forgotten = forgetServerCredential(serverUrl) || hadCredential;
-        if (outputJson(opts, { ...result, forgotten })) return;
-        if (!result.signedOut && !forgotten) {
+        const pinned = readPinnedServerKey(serverUrl) !== null;
+        const { signedOut, untoldBecause } = await signOutOfServer(
+          serverUrl,
+          pinned,
+        );
+        const forgotten =
+          (await forgetServerCredential(serverUrl)) || hadCredential || pinned;
+        await unpinServer(serverUrl);
+        if (outputJson(opts, { signedOut, forgotten })) return;
+        if (!signedOut && !forgotten) {
           console.log(
             `This CLI was not signed in to ${serverOrigin(serverUrl)}.`,
           );
           return;
         }
-        console.log(`Signed out of ${serverOrigin(serverUrl)}.`);
+        console.log(
+          untoldBecause === null
+            ? `Signed out of ${serverOrigin(serverUrl)}.`
+            : `Forgot the sign-in to ${serverOrigin(serverUrl)}${pinned ? " and its server key" : ""}, but that bb was not told, so revoke this CLI in its Settings → Devices. The reason: ${untoldBecause}`,
+        );
       }),
     );
 
@@ -223,6 +261,12 @@ export function registerAccessCommands(
               : "Not signed in. Run `bb access pair` on the server machine, then `bb access login --code <code>` here."
             : `Signed in: ${via}.`,
         );
+        const serverKey = readPinnedServerKey(getUrl());
+        if (serverKey !== null) {
+          console.log(
+            `Encrypted connection. This CLI accepts only server key ${serverKey}.`,
+          );
+        }
       }),
     );
 
@@ -256,7 +300,7 @@ export function registerAccessCommands(
         const enabled = state === "on";
         const sdk = createCliBbSdk(serverUrl);
         let signedInThisCli: Awaited<
-          ReturnType<typeof signInWithPairingCode>
+          ReturnType<typeof signInOverCurrentConnection>
         > | null = null;
         let result: Awaited<
           ReturnType<typeof sdk.experimental_access.setRequireSignIn>
@@ -270,11 +314,11 @@ export function registerAccessCommands(
           ) {
             throw error;
           }
-          signedInThisCli = await signInWithPairingCode(
+          signedInThisCli = await signInOverCurrentConnection({
             serverUrl,
-            (await sdk.experimental_access.createPairing()).code,
-            undefined,
-          );
+            code: (await sdk.experimental_access.createPairing()).code,
+            label: undefined,
+          });
           result = await createCliBbSdk(
             serverUrl,
           ).experimental_access.setRequireSignIn({ enabled });

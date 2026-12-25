@@ -975,6 +975,9 @@ set up and turned off in their plugin's settings. `localNetworkEnabled`
 (default `false`) adds `local-network`, which makes bb also listen on this
 computer's private LAN addresses without a restart (only with the
 `serverRoutes` experiment, which also controls whether routes are advertised);
+the port accepts TLS with the key and certificate in `<data dir>/server-key`
+and, unless
+`localNetworkPlainHttpEnabled` (default `true`) is `false`, unencrypted HTTP;
 `tailscale` uses the Tailscale plugin's Serve address; `direct` (Manual) uses
 your own URL. Manage them in Settings → Machines → How devices reach this
 server or with `bb server access list|add|remove|order`; `add direct <url>`

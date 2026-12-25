@@ -29,7 +29,7 @@ export interface BbRealtimeSocketMessageEvent {
 export interface BbRealtimeSocket {
   close(): void;
   onclose: (() => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((error?: Error) => void) | null;
   onmessage: ((event: BbRealtimeSocketMessageEvent) => void) | null;
   onopen: (() => void) | null;
   readyState: number;

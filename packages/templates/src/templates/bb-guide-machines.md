@@ -313,8 +313,13 @@ lists each route with its status and address, and offers the others from
   this computer's private LAN addresses (`http://192.168.x.y:<port>`); no
   restart. It opens only while sign-in is required
   (`bb access require-sign-in on`); until then its status says so. Devices on
-  the network still sign in, but the traffic is plain HTTP, so add it only for
-  a trusted network; remove it from its ⋯ menu or with
+  the network still sign in. The port also accepts TLS with this server's own
+  key (`<data dir>/server-key`); a current `bb` CLI uses it, while browsers,
+  apps, other machines and older CLIs send plain HTTP that the network can
+  read, so add it only for a trusted network.
+  `bb settings general localNetworkPlainHttpEnabled false` refuses plain HTTP
+  from the network. `bb server access list` prints the encrypted address and
+  the server key. Remove the route with
   `bb server access remove local-network`. Starting bb with
   `--server-bind-host 0.0.0.0` already listens everywhere.
 - Plugin providers, such as `connect` (bb connect, `<handle>.getbb.app`) and
@@ -400,10 +405,20 @@ directory. Without a credential the API then answers 401 `unauthenticated`.
 
 - `bb access pair [--url <origin>] [--open] [--json]` mints a one-time,
   10-minute code (`XXXXX-XXXXX`); Settings → Devices shows the same code as a
-  QR code. `--url` prints `<origin>/pair#code=<code>`; `--open` opens that link
-  (default origin `BB_SERVER_URL`) in this computer's browser, which signs it in.
-- `bb access login --code <code> [--label <name>]` signs this CLI in to a
-  remote `BB_SERVER_URL` with a P-256 key it creates. The key and a one-hour
+  QR code. It prints a sign-in link, `<origin>/pair#code=<code>`, for the local
+  network address or for `--url`; a local network link also carries
+  `&key=<server key>`. `--open` opens the link for `BB_SERVER_URL` in this
+  computer's browser, which signs it in.
+- `bb access login "<link>"` or `bb access login --code <code>` (with
+  `BB_SERVER_URL`), plus `[--label <name>] [--allow-http]`, signs this CLI in
+  to another computer's bb with a P-256 key it creates. On the local network
+  the connection is encrypted and the CLI keeps the server's key per address in
+  `<data dir>/pinned-servers.json`; afterwards set
+  `BB_SERVER_URL=https://<address>:<port>`. It refuses a server with another
+  key and `http://` for that address, and recognizes the server at a new
+  address. To accept a new key at a pinned address on purpose, run
+  `bb access logout` for it first. `--allow-http` signs in unencrypted only when
+  a bb offers no encryption. The key and a one-hour
   access token are stored per origin in `<data dir>/server-credentials.json`
   (mode 0600); every request carries a DPoP proof, tokens renew automatically,
   and a copied token is useless without the key. `bb access logout` revokes it

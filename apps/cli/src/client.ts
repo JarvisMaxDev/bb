@@ -10,8 +10,14 @@ import {
   THREAD_TOKEN_ENV_NAME,
 } from "@bb/config/app-surface";
 import { loadCliServerHeaders } from "@bb/config/cli";
-import type { Dispatcher } from "undici";
 import { resolveContextThreadId } from "./context-env.js";
+import {
+  fetchForSignIn,
+  fetchTrustingKey,
+  trustedServerKey,
+  websocketAgent,
+  type CliRequestInit,
+} from "./server-connection.js";
 import {
   deviceRequestHeaders,
   freshDeviceCredential,
@@ -20,8 +26,6 @@ import {
   websocketHeaders,
   type ServerAuthorization,
 } from "./server-auth.js";
-
-type CliRequestInit = RequestInit & { dispatcher?: Dispatcher };
 
 function requestUrl(input: RequestInfo | URL): string {
   return input instanceof Request ? input.url : String(input);
@@ -54,16 +58,19 @@ export async function cliFetch(
     headers.set(name, value);
   });
   const url = requestUrl(input);
+  const serverKey = await trustedServerKey(url);
+  const send = (signed: Headers): Promise<Response> =>
+    fetchTrustingKey(input, { ...init, headers: signed }, serverKey);
   const auth: ServerAuthorization = headers.has("authorization")
     ? { kind: "none" }
     : resolveServerAuthorization(url);
   if (auth.kind === "local") {
     headers.set("authorization", auth.authorization);
-    return fetch(input, { ...init, headers });
+    return send(headers);
   }
-  if (auth.kind === "none") return fetch(input, { ...init, headers });
+  if (auth.kind === "none") return send(headers);
   const method = requestMethod(input, init);
-  const send = async (forceRenew: boolean): Promise<Response> => {
+  const sendSigned = async (forceRenew: boolean): Promise<Response> => {
     const credential = await freshDeviceCredential(auth, { forceRenew });
     const signed = new Headers(headers);
     for (const [name, value] of Object.entries(
@@ -71,14 +78,14 @@ export async function cliFetch(
     )) {
       signed.set(name, value);
     }
-    return fetch(input, { ...init, headers: signed });
+    return send(signed);
   };
-  const response = await send(false);
+  const response = await sendSigned(false);
   if (
     isReplayableBody(init?.body) &&
     (await isRetryableDeviceFailure(response))
   ) {
-    return send(true);
+    return sendSigned(true);
   }
   return response;
 }
@@ -107,10 +114,32 @@ function cliSdkFetch(timeoutMs: number | undefined): typeof cliFetch {
   };
 }
 
+export function createPairingSdk(
+  baseUrl: string,
+  serverKey: string | null,
+): BbSdk {
+  return createNodeBbSdk({
+    baseUrl,
+    fetch: (input, init) => {
+      if (serverKey !== null) return fetchForSignIn(input, init, serverKey);
+      const headers = new Headers(loadCliServerHeaders());
+      new Headers(init?.headers).forEach((value, name) => {
+        headers.set(name, value);
+      });
+      return fetchForSignIn(input, { ...init, headers }, null);
+    },
+  });
+}
+
+export const cliWebsocket = createNodeWebsocketFactory({
+  agent: websocketAgent,
+  headers: websocketHeaders,
+});
+
 export function createCliBbSdk(baseUrl: string, timeoutMs?: number): BbSdk {
   return createNodeBbSdk({
     baseUrl,
     fetch: cliSdkFetch(timeoutMs),
-    websocket: createNodeWebsocketFactory({ headers: websocketHeaders }),
+    websocket: cliWebsocket,
   });
 }

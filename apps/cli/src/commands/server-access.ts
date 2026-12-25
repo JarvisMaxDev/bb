@@ -3,10 +3,14 @@ import {
   LOCAL_NETWORK_SERVER_ACCESS_PROVIDER_ID,
   MANUAL_SERVER_ACCESS_PROVIDER_ID,
 } from "@bb/domain";
-import type { ServerAccessStatus } from "@bb/server-contract";
+import type {
+  ServerAccessStatus,
+  SystemConfigResponse,
+} from "@bb/server-contract";
 import { action, CliExitError } from "../action.js";
 import { createCliBbSdk } from "../client.js";
 import { outputJson } from "../command-result.js";
+import { localNetworkEncryption } from "../local-network-encryption.js";
 import { columnWidths, printBorderlessTable } from "../table.js";
 
 interface JsonCommandOptions {
@@ -21,10 +25,9 @@ function providerStatus(provider: ServerAccessProvider): string {
     : provider.availability.message;
 }
 
-function printLocalNetworkEncryption(
-  { encryptedUrls, serverKey }: ServerAccessStatus["localNetwork"],
-  plainHttpEnabled: boolean,
-): void {
+function printLocalNetworkEncryption(config: SystemConfigResponse): void {
+  const { encryptedUrls, plainHttpEnabled, serverKey } =
+    localNetworkEncryption(config);
   if (encryptedUrls.length === 0) return;
   console.log(`Encrypted local network address: ${encryptedUrls.join(", ")}`);
   if (serverKey !== null) console.log(`Server key: ${serverKey}`);
@@ -110,10 +113,7 @@ export function registerServerAccessCommands(
           return;
         console.log(`Server ID: ${config.serverId}`);
         printServerAccess(config.serverAccess);
-        printLocalNetworkEncryption(
-          config.serverAccess.localNetwork,
-          config.generalSettings.localNetworkPlainHttpEnabled,
-        );
+        printLocalNetworkEncryption(config);
       }),
     );
 
