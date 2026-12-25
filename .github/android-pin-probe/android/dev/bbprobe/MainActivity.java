@@ -19,7 +19,13 @@ public final class MainActivity extends Activity {
       String url = intent.getStringExtra("url");
       if (url != null) {
         ColdLoad.run(
-            this, harness, url, intent.getStringExtra("pin"), intent.getStringExtra("label"));
+            this,
+            harness,
+            url,
+            intent.getStringExtra("pin"),
+            intent.getStringExtra("label"),
+            intent.getStringExtra("until"),
+            intent.getStringExtra("flush") != null);
       } else {
         PinnedTls tls = new PinnedTls();
         new NativeChecks(harness, tls).run();

@@ -61,6 +61,20 @@ const expected = {
   "own download": /^saved 200000 bytes/u,
 };
 
+if (options.bb) {
+  for (const scheme of ["http", "https"]) {
+    for (const step of [
+      "sign-in without a cookie flush",
+      "sign-in with a cookie flush",
+      "start 1",
+      "start 2",
+      "start 3",
+    ]) {
+      expected[`bb over ${scheme}, ${step}`] = /^interface after \d/u;
+    }
+  }
+}
+
 const results = [];
 function record(name, value) {
   const rule = expected[name];
@@ -132,6 +146,7 @@ async function httpCacheOfTheProbe() {
         label,
         {
           label,
+          until: "text",
           url: `${scheme}://${HOST_IN_EMULATOR}:${servers.ports[name]}/cached`,
           ...(scheme === "https" ? { pin: servers.keys[name] } : {}),
         },
@@ -238,18 +253,31 @@ async function bbInterface() {
     for (const scheme of ["http", "https"]) {
       const origin = `${scheme}://${hostname}:${bbPort}`;
       const extras = scheme === "https" ? { pin } : {};
-      await adb("shell", "pm", "clear", APP);
-      const signIn = `bb interface over ${scheme}, sign-in and first load`;
-      const { code } = await pair();
-      await runApp(
-        signIn,
-        { label: signIn, url: `${origin}/pair#code=${code}`, ...extras },
-        120_000,
-      );
+      const open = (label, path, more = {}) =>
+        runApp(
+          label,
+          {
+            label,
+            until: "interface",
+            url: `${origin}${path}`,
+            ...extras,
+            ...more,
+          },
+          120_000,
+        );
+      const signIn = async (label, more) => {
+        await adb("shell", "pm", "clear", APP);
+        const { code } = await pair();
+        await open(label, `/pair#code=${code}`, more);
+      };
+      await signIn(`bb over ${scheme}, sign-in without a cookie flush`);
+      await open(`bb over ${scheme}, start after a quick kill`, "/");
+      await signIn(`bb over ${scheme}, sign-in with a cookie flush`, {
+        flush: "1",
+      });
       await screenshot(`bb-${scheme}-sign-in`);
       for (const visit of [1, 2, 3]) {
-        const label = `bb interface over ${scheme}, start ${visit}`;
-        await runApp(label, { label, url: `${origin}/`, ...extras }, 120_000);
+        await open(`bb over ${scheme}, start ${visit}`, "/");
       }
       await screenshot(`bb-${scheme}`);
     }
