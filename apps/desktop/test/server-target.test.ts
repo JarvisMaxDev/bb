@@ -314,6 +314,53 @@ describe("server target store", () => {
     expect(store.getCustomServerUrls()).toEqual(urls);
   });
 
+  it("keeps a server's key across restarts, selections and renames, and forgets it with the server", async () => {
+    const { fs } = createMemoryFs();
+    const storagePath = "/tmp/t.json";
+    const url = "https://192.0.2.1:38886";
+    const serverKey = `${"A".repeat(43)}=`;
+    const store = createServerTargetStore({ fs, storagePath });
+    await store.load();
+    await store.setCustomServerUrl("http://192.0.2.1:38886");
+    await store.setCustomServerName("http://192.0.2.1:38886", "Attic");
+    await store.setCustomServerUrl("https://second.example");
+    await store.setCustomServerUrl(url, { serverKey });
+    expect(store.getCustomServers()).toMatchObject([
+      { name: "Attic", url },
+      { url: "https://second.example" },
+    ]);
+    await store.setCustomServerUrl(url);
+    await store.setCustomServerName(url, "Studio");
+
+    const reloaded = createServerTargetStore({ fs, storagePath });
+    await reloaded.load();
+    expect(reloaded.getPinnedServers()).toEqual([
+      { serverKey, serverUrl: url },
+    ]);
+    await reloaded.setCustomServerUrl("https://192.0.2.9:38886", {
+      replacedUrl: url,
+    });
+    expect(reloaded.getPinnedServers()).toEqual([]);
+  });
+
+  it("keeps a name when both addresses of a server were saved", async () => {
+    const http = "http://192.0.2.1:38886";
+    const url = "https://192.0.2.1:38886";
+    const serverKey = `${"A".repeat(43)}=`;
+    const store = createServerTargetStore({
+      fs: createMemoryFs().fs,
+      storagePath: "/tmp/t.json",
+    });
+    await store.load();
+    await store.setCustomServerUrl(http, { name: "Attic" });
+    await store.setCustomServerUrl(url);
+    await store.setCustomServerUrl(url, { serverKey });
+    expect(store.getCustomServers()).toEqual([{ name: "Attic", url }]);
+    await store.setCustomServerUrl(http);
+    await store.setCustomServerUrl(url, { name: "Studio", serverKey });
+    expect(store.getCustomServers()).toEqual([{ name: "Studio", url }]);
+  });
+
   it("falls back to builtin when the persisted file is corrupt or dangling", async () => {
     const corrupt = createServerTargetStore({
       fs: createMemoryFs({ "/tmp/t.json": "{not json" }).fs,

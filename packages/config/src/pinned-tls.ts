@@ -45,6 +45,7 @@ export interface ServerKeyConnection {
 
 export function connectReadingServerKey(
   address: ServerAddress,
+  timeoutMs = HANDSHAKE_TIMEOUT_MS,
 ): Promise<ServerKeyConnection> {
   const host = address.hostname.replace(/^\[(.*)\]$/u, "$1");
   return new Promise((resolve, reject) => {
@@ -64,7 +65,7 @@ export function connectReadingServerKey(
       fail(new Error(`${host} closed the connection before it was encrypted`));
     const timer = setTimeout(
       () => fail(new ServerHandshakeTimeoutError(host)),
-      HANDSHAKE_TIMEOUT_MS,
+      timeoutMs,
     );
     socket.once("error", fail);
     socket.once("close", closed);

@@ -1,6 +1,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
+import {
+  parseServerKeyPin,
+  sameServerAddress,
+} from "@bb/config/server-key-pin";
 import { sliceUtf16Head } from "@bb/text-utils";
 
 export const SERVER_TARGET_FILE_NAME = "server-target.json";
@@ -11,10 +15,15 @@ interface CustomServer {
   name: string | null;
 }
 
+interface SavedServer extends CustomServer {
+  serverKey: string | null;
+}
+
 interface SetCustomServerUrlOptions {
   availableConnectServers?: readonly ConnectServerRef[];
   replacedUrl?: string;
   name?: string | null;
+  serverKey?: string | null;
 }
 
 export function builtinServerName(platform: NodeJS.Platform): string {
@@ -48,6 +57,11 @@ interface CreateServerTargetStoreArgs {
   storagePath: string;
 }
 
+export interface PinnedServer {
+  serverKey: string;
+  serverUrl: string;
+}
+
 export interface ServerTargetStore {
   adoptConnectServers(servers: readonly ConnectServerRef[]): Promise<boolean>;
   getConnectServer(): ConnectServerRef | null;
@@ -55,6 +69,7 @@ export interface ServerTargetStore {
   getCustomServerUrl(): string | null;
   getCustomServerUrls(): string[];
   getCustomServers(): CustomServer[];
+  getPinnedServers(): PinnedServer[];
   setCustomServerName(url: string, name: string | null): Promise<void>;
   getTarget(): DesktopServerTarget;
   getShowBuiltinServer(): boolean;
@@ -84,6 +99,7 @@ const persistedServerTargetSchema = z.looseObject({
   target: z.enum(["builtin", "connect", "custom"]),
   customServerNames: z.record(z.string(), z.unknown()).default({}).catch({}),
   connectServerNames: z.record(z.string(), z.unknown()).default({}).catch({}),
+  customServerKeys: z.record(z.string(), z.unknown()).default({}).catch({}),
 });
 
 type PersistedServerTarget = z.infer<typeof persistedServerTargetSchema>;
@@ -136,7 +152,7 @@ export function createServerTargetStore(
   const fsImpl = args.fs ?? defaultFs;
   let connectServer: ConnectServerRef | null = null;
   let customServerUrl: string | null = null;
-  let customServers: CustomServer[] = [];
+  let customServers: SavedServer[] = [];
   let connectServerNames = new Map<string, string>();
   let target: "builtin" | "connect" | "custom" = "builtin";
   let showBuiltinServer = true;
@@ -149,6 +165,11 @@ export function createServerTargetStore(
         .filter((server) => server.name !== null)
         .map((server) => [server.url, server.name]),
     );
+    const customServerKeys = Object.fromEntries(
+      customServers
+        .filter((server) => server.serverKey !== null)
+        .map((server) => [server.url, server.serverKey]),
+    );
     const payload = {
       ...persistedSettings,
       showBuiltinServer: showBuiltinServer ? undefined : false,
@@ -159,6 +180,10 @@ export function createServerTargetStore(
         Object.keys(customServerNames).length === 0
           ? undefined
           : customServerNames,
+      customServerKeys:
+        Object.keys(customServerKeys).length === 0
+          ? undefined
+          : customServerKeys,
       connectServerNames:
         connectServerNames.size === 0
           ? undefined
@@ -232,7 +257,12 @@ export function createServerTargetStore(
       return customServers.map((server) => server.url);
     },
     getCustomServers() {
-      return customServers.map((server) => ({ ...server }));
+      return customServers.map(({ name, url }) => ({ name, url }));
+    },
+    getPinnedServers() {
+      return customServers.flatMap(({ serverKey, url }) =>
+        serverKey === null ? [] : [{ serverKey, serverUrl: url }],
+      );
     },
     getTarget() {
       if (target === "custom" && customServerUrl !== null) {
@@ -287,9 +317,20 @@ export function createServerTargetStore(
           },
         ),
       );
+      const keys = new Map(
+        Object.entries(persisted.customServerKeys).flatMap(
+          ([rawUrl, rawKey]) => {
+            const url = normalizeCustomServerUrl(rawUrl);
+            const serverKey =
+              typeof rawKey === "string" ? parseServerKeyPin(rawKey) : null;
+            return url === null || serverKey === null ? [] : [[url, serverKey]];
+          },
+        ),
+      );
       customServers = customServerUrls.map((url) => ({
         url,
         name: names[url] ?? null,
+        serverKey: keys.get(url) ?? null,
       }));
       connectServerNames = new Map(
         Object.entries(persisted.connectServerNames).flatMap(
@@ -347,14 +388,23 @@ export function createServerTargetStore(
       if (url !== null && normalized === null) {
         throw new Error("Enter a valid http(s) URL.");
       }
+      const { serverKey } = options;
+      const replacedByKey = (server: { url: string }) =>
+        serverKey != null &&
+        normalized !== null &&
+        server.url !== normalized &&
+        sameServerAddress(server.url, normalized);
       const removedUrl =
-        options.replacedUrl ?? (url === null ? customServerUrl : null);
+        options.replacedUrl ??
+        (url === null
+          ? customServerUrl
+          : (customServers.find(replacedByKey)?.url ?? null));
       const removedIndex = customServers.findIndex(
         (server) => server.url === removedUrl,
       );
       const carriedName = customServers[removedIndex]?.name ?? null;
       customServers = customServers.filter(
-        (server) => server.url !== removedUrl,
+        (server) => server.url !== removedUrl && !replacedByKey(server),
       );
       if (normalized === null) {
         customServerUrl = customServers[0]?.url ?? null;
@@ -391,10 +441,16 @@ export function createServerTargetStore(
           customServers.splice(
             removedIndex === -1 ? customServers.length : removedIndex,
             0,
-            { url: normalized, name },
+            { url: normalized, name, serverKey: serverKey ?? null },
           );
-        } else if (removedUrl === null && options.name !== undefined) {
-          existing.name = name;
+        } else {
+          if (options.replacedUrl === undefined) {
+            existing.name =
+              options.name === undefined
+                ? (existing.name ?? carriedName)
+                : name;
+          }
+          if (serverKey !== undefined) existing.serverKey = serverKey;
         }
         target = "custom";
       }

@@ -106,14 +106,22 @@ function fitDialogToContent(
   contentHeight: number,
 ): void {
   const [width] = dialogWindow.getContentSize();
-  const workAreaHeight = screen.getDisplayMatching(
-    dialogWindow.getBounds(),
-  ).workAreaSize.height;
+  const workAreaHeight = screen.getDisplayMatching(dialogWindow.getBounds())
+    .workAreaSize.height;
   const height = clampDialogContentHeight({ contentHeight, workAreaHeight });
   const wasResizable = dialogWindow.isResizable();
   dialogWindow.setResizable(true);
   dialogWindow.setContentSize(width, height);
   dialogWindow.setResizable(wasResizable);
+}
+
+export async function refitDesktopDialog(
+  dialogWindow: BrowserWindow,
+): Promise<void> {
+  const contentHeight = await measureDialogContentHeight(dialogWindow);
+  if (contentHeight !== null && !dialogWindow.isDestroyed()) {
+    fitDialogToContent(dialogWindow, contentHeight);
+  }
 }
 
 export function showDesktopDialogHtml(

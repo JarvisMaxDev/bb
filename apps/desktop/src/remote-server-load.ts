@@ -37,6 +37,28 @@ function formatLoadFailure(error: unknown): string {
   return ELECTRON_LOAD_ERROR_CODE.exec(message)?.[0] ?? "the page load failed";
 }
 
+export function describeRefusedServer(args: {
+  known: boolean;
+  serverUrl: string;
+}): Pick<RemoteServerStartupError, "actions" | "details" | "title"> {
+  const label = describeServerUrl(args.serverUrl);
+  return {
+    actions: [
+      { id: "sign-in-server", label: "Enter a code…" },
+      { id: "retry", label: "Try again" },
+      { id: "choose-server", label: "Choose server…" },
+    ],
+    details: args.known
+      ? `The computer that answers for ${label} has a different server key, so bb did not connect and sent nothing to it. ` +
+        "If bb was reinstalled or moved to another computer, make a new code there in Settings → Devices and enter it here. Otherwise another computer may be answering at this address."
+      : `This app doesn't know the server key of ${label} yet, so it did not connect. ` +
+        "On the server computer, open Settings → Devices, choose Get a code, and enter the code here.",
+    title: args.known
+      ? "This is not the bb server you added"
+      : "This bb server needs a code",
+  };
+}
+
 export async function loadRemoteServerPage(
   args: LoadRemoteServerPageArgs,
 ): Promise<boolean> {

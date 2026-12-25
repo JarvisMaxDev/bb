@@ -133,7 +133,21 @@ import {
   type DeviceCredentialStore,
   type DeviceSessionKeeper,
 } from "./device-access.js";
-import { loadRemoteServerPage } from "./remote-server-load.js";
+import {
+  describeRefusedServer,
+  loadRemoteServerPage,
+} from "./remote-server-load.js";
+import {
+  createServerCertificateGuard,
+  sameHostname,
+  type RefusedServer,
+} from "./server-certificates.js";
+import {
+  identifyServer,
+  signInToServer,
+  type ServerIdentity,
+  type ServerSignInResult,
+} from "./server-sign-in.js";
 import {
   applyServerMove,
   createServerMovedWatcher,
@@ -481,6 +495,13 @@ let desktopUserDataPath: string | null = null;
 let builtinDataDir: string | null = null;
 let deviceCredentialStore: DeviceCredentialStore | null = null;
 let deviceSessionKeeper: DeviceSessionKeeper | null = null;
+const serverCertificateGuard = createServerCertificateGuard({
+  getPinnedServers: () => serverTargetStore?.getPinnedServers() ?? [],
+  onRefused: (server) => {
+    void checkRefusedServer(server);
+  },
+});
+let refusedServerShown = false;
 let serverMoveNoticeStore: ServerMoveNoticeStore | null = null;
 let machineServiceNoticeStore: ServerMoveNoticeStore | null = null;
 let movedMachineConnection: Promise<void> | null = null;
@@ -840,7 +861,7 @@ function buildServerMenuArgs(): ServerMenuArgs {
         });
     },
     addServer() {
-      void openSetServerUrlDialog(true);
+      void openSetServerUrlDialog({ add: true });
     },
     connectServersSkipReason: connectServerSyncSkipReason,
     selectServer(serverId) {
@@ -1763,6 +1784,10 @@ async function runStartupAction(
     openConnectSignIn(browserWindow);
     return;
   }
+  if (action === "sign-in-server") {
+    await openSetServerUrlDialog({ focusCode: true });
+    return;
+  }
   if (startupActionPending) {
     return;
   }
@@ -1905,8 +1930,50 @@ async function loadServerMovedView(move: DesktopServerMove): Promise<void> {
   });
 }
 
+async function checkRefusedServer({ hostname }: RefusedServer): Promise<void> {
+  const target = serverTargetStore?.getTarget();
+  if (
+    serverTargetStore === null ||
+    refusedServerShown ||
+    target?.kind !== "custom" ||
+    !sameHostname(new URL(target.url).hostname, hostname)
+  ) {
+    return;
+  }
+  const generation = serverTargetGeneration;
+  const identity = await identifyServer(
+    target.url,
+    serverTargetStore.getPinnedServers(),
+  );
+  if (generation !== serverTargetGeneration) return;
+  await showRefusedServer(target.url, identity);
+}
+
+async function showRefusedServer(
+  serverUrl: string,
+  identity: ServerIdentity,
+): Promise<boolean> {
+  if (identity.kind !== "wrong-key" && identity.kind !== "unknown-key") {
+    return false;
+  }
+  if (refusedServerShown) return true;
+  refusedServerShown = true;
+  serverTargetGeneration += 1;
+  stopDeviceSessionKeeper();
+  await loadStartupError({
+    ...describeRefusedServer({
+      known: identity.kind === "wrong-key",
+      serverUrl,
+    }),
+    logs: "",
+  });
+  refreshApplicationMenu();
+  return true;
+}
+
 async function applyServerTarget(): Promise<void> {
   startupErrorPage = null;
+  refusedServerShown = false;
   if (serverTargetStore === null) {
     return;
   }
@@ -2013,6 +2080,14 @@ async function applyServerTarget(): Promise<void> {
     }
   } else {
     stopServerMovedWatcher();
+    const identity = await identifyServer(
+      target.url,
+      serverTargetStore.getPinnedServers(),
+    );
+    if (!isCurrent()) {
+      return;
+    }
+    if (await showRefusedServer(target.url, identity)) return;
     await startDeviceSessionKeeper(target.url);
     if (!isCurrent()) {
       return;
@@ -2150,13 +2225,34 @@ async function setActiveServerTarget(serverId: string): Promise<void> {
   if (serverId === "builtin") await selectBuiltinServer();
 }
 
-async function openSetServerUrlDialog(add = false): Promise<void> {
+function connectFromServerDialog(args: {
+  address: string;
+  code: string;
+  signal: AbortSignal;
+}): Promise<ServerSignInResult> {
+  if (serverTargetStore === null || deviceCredentialStore === null) {
+    return Promise.resolve({ ok: false, message: "bb is still starting." });
+  }
+  return signInToServer({
+    ...args,
+    label: desktopClientLabel(),
+    pinnedServers: serverTargetStore.getPinnedServers(),
+    store: deviceCredentialStore,
+    windowFetch: (input, init) => net.fetch(input, init),
+  });
+}
+
+async function openSetServerUrlDialog(
+  options: { add?: boolean; focusCode?: boolean } = {},
+): Promise<void> {
   if (serverTargetStore === null || serverUrlDialogPreloadPath === null) {
     return;
   }
+  const add = options.add ?? false;
   const target = serverTargetStore.getTarget();
   if (!add && target.kind === "connect") {
     const result = await openServerUrlDialog({
+      connect: connectFromServerDialog,
       initialName: serverTargetStore.getConnectServerName(target.server.handle),
       initialUrl: target.server.url,
       mode: "rename",
@@ -2178,6 +2274,8 @@ async function openSetServerUrlDialog(add = false): Promise<void> {
   }
   const previousUrl = !add && target.kind === "custom" ? target.url : null;
   const result = await openServerUrlDialog({
+    connect: connectFromServerDialog,
+    focusCode: options.focusCode ?? false,
     initialName:
       serverTargetStore
         .getCustomServers()
@@ -2196,7 +2294,7 @@ async function openSetServerUrlDialog(add = false): Promise<void> {
   ) {
     return;
   }
-  if (result.kind === "set" && result.url === previousUrl) {
+  if (result.kind === "set" && !result.signedIn && result.url === previousUrl) {
     await serverTargetStore.setCustomServerName(previousUrl, result.name);
     refreshApplicationMenu();
     return;
@@ -2206,11 +2304,13 @@ async function openSetServerUrlDialog(add = false): Promise<void> {
     {
       availableConnectServers: listMenuConnectServers(),
       ...(previousUrl === null ? {} : { replacedUrl: previousUrl }),
+      ...(result.kind === "set" ? { serverKey: result.serverKey } : {}),
       ...(result.kind === "set" && !(add && result.name === null)
         ? { name: result.name }
         : {}),
     },
   );
+  serverCertificateGuard.pinsChanged();
   await serverTargetStore.adoptConnectServers(listMenuConnectServers());
   await applyServerTarget();
 }
@@ -2642,7 +2742,7 @@ function registerDesktopUpdateIpc(): void {
     list: getServerList,
     select: setActiveServerTarget,
     addServer() {
-      void openSetServerUrlDialog(true);
+      void openSetServerUrlDialog({ add: true });
     },
     signInToConnect() {
       openConnectSignIn(getFocusedApplicationWindow());
@@ -3290,6 +3390,9 @@ async function runDesktopApp(): Promise<void> {
   powerMonitor.on("shutdown", () => {
     quitController.bypassConfirmation();
     app.quit();
+  });
+  session.defaultSession.setCertificateVerifyProc((request, callback) => {
+    serverCertificateGuard.verify(request, callback);
   });
   if (app.isPackaged) {
     await session.defaultSession.clearCache();

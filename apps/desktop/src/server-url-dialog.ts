@@ -3,28 +3,42 @@ import { escapeHtmlText } from "@bb/text-utils";
 import {
   createDesktopDialogWindow,
   DESKTOP_DIALOG_BASE_CSS,
+  refitDesktopDialog,
   showDesktopDialogHtml,
 } from "./desktop-dialog-window.js";
 import {
   BB_DESKTOP_SERVER_URL_DIALOG_CANCEL_CHANNEL,
+  BB_DESKTOP_SERVER_URL_DIALOG_RESIZE_CHANNEL,
   BB_DESKTOP_SERVER_URL_DIALOG_SUBMIT_CHANNEL,
   serverUrlDialogSubmitRequestSchema,
   type ServerUrlDialogSubmitResponse,
 } from "./server-url-dialog-ipc.js";
 import {
   MAX_SERVER_NAME_LENGTH,
-  normalizeCustomServerUrl,
   normalizeServerName,
 } from "./server-target.js";
+import type { ServerSignInResult } from "./server-sign-in.js";
 
 type ServerUrlDialogResult =
   | { kind: "cancelled" }
   | { kind: "clear" }
-  | { kind: "set"; name: string | null; url: string };
+  | {
+      kind: "set";
+      name: string | null;
+      serverKey: string | null;
+      signedIn: boolean;
+      url: string;
+    };
 
 type ServerUrlDialogMode = "add" | "edit" | "rename";
 
 interface OpenServerUrlDialogArgs {
+  connect(args: {
+    address: string;
+    code: string;
+    signal: AbortSignal;
+  }): Promise<ServerSignInResult>;
+  focusCode?: boolean;
   initialName: string | null;
   initialUrl: string | null;
   mode: ServerUrlDialogMode;
@@ -45,12 +59,20 @@ const SERVER_URL_DIALOG_DESCRIPTIONS: Record<ServerUrlDialogMode, string> = {
     "Name this bb Connect server. Its address comes from your bb account.",
 };
 
-function renderServerUrlDialogHtml(
-  mode: ServerUrlDialogMode,
-  initialUrl: string | null,
-  initialName: string | null,
-): string {
+export function renderServerUrlDialogHtml(args: {
+  focusCode: boolean;
+  initialName: string | null;
+  initialUrl: string | null;
+  mode: ServerUrlDialogMode;
+}): string {
+  const { focusCode, initialName, initialUrl, mode } = args;
   const title = SERVER_URL_DIALOG_TITLES[mode];
+  const codeInput =
+    mode === "rename"
+      ? ""
+      : `
+    <input name="code" type="text" placeholder="Code from Settings → Devices (optional)" aria-label="Code"${focusCode ? " data-focus" : ""} autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <p data-hint>For an encrypted connection on your local network, paste the sign-in link from Settings → Devices as the address, or enter the code shown there.</p>`;
   return `<!doctype html>
 <html>
 <head>
@@ -73,6 +95,14 @@ ${DESKTOP_DIALOG_BASE_CSS}
 
     input + input {
       margin-top: 8px;
+    }
+
+    [data-hint] {
+      margin: 6px 0 8px;
+    }
+
+    button:disabled {
+      opacity: 0.6;
     }
 
     [data-error] {
@@ -101,8 +131,8 @@ ${DESKTOP_DIALOG_BASE_CSS}
   <h1>${title}</h1>
   <p>${SERVER_URL_DIALOG_DESCRIPTIONS[mode]}</p>
   <form>
-    <input name="url" type="text" placeholder="https://example.com:38886" value="${escapeHtmlText(initialUrl ?? "")}"${mode === "rename" ? " readonly" : ""} autocomplete="off" spellcheck="false">
-    <input name="name" type="text" placeholder="Name (optional)" value="${escapeHtmlText(initialName ?? "")}" maxlength="${MAX_SERVER_NAME_LENGTH}" autocomplete="off" spellcheck="false">
+    <input name="url" type="text" placeholder="https://example.com:38886" aria-label="Address" value="${escapeHtmlText(initialUrl ?? "")}"${mode === "rename" ? " readonly" : ""} autocomplete="off" spellcheck="false">${codeInput}
+    <input name="name" type="text" placeholder="Name (optional)" aria-label="Name" value="${escapeHtmlText(initialName ?? "")}" maxlength="${MAX_SERVER_NAME_LENGTH}" autocomplete="off" spellcheck="false">
     <div data-error></div>
     <div class="actions">
       <button type="button" data-cancel>Cancel</button>
@@ -136,15 +166,22 @@ export function openServerUrlDialog(
   const result = new Promise<ServerUrlDialogResult>((resolvePromise) => {
     let settled = false;
 
+    const closing = new AbortController();
+
     function finish(dialogResult: ServerUrlDialogResult): void {
       if (settled) {
         return;
       }
       settled = true;
+      closing.abort();
       ipcMain.removeHandler(BB_DESKTOP_SERVER_URL_DIALOG_SUBMIT_CHANNEL);
       ipcMain.removeListener(
         BB_DESKTOP_SERVER_URL_DIALOG_CANCEL_CHANNEL,
         handleCancel,
+      );
+      ipcMain.removeListener(
+        BB_DESKTOP_SERVER_URL_DIALOG_RESIZE_CHANNEL,
+        handleResize,
       );
       openDialog = null;
       if (!dialogWindow.isDestroyed()) {
@@ -159,9 +196,15 @@ export function openServerUrlDialog(
       }
     }
 
+    function handleResize(event: { sender: { id: number } }): void {
+      if (event.sender.id === dialogWindow.webContents.id) {
+        void refitDesktopDialog(dialogWindow);
+      }
+    }
+
     ipcMain.handle(
       BB_DESKTOP_SERVER_URL_DIALOG_SUBMIT_CHANNEL,
-      (event, payload): ServerUrlDialogSubmitResponse => {
+      async (event, payload): Promise<ServerUrlDialogSubmitResponse> => {
         if (event.sender.id !== dialogWindow.webContents.id) {
           return { ok: false, message: "Unexpected sender." };
         }
@@ -173,6 +216,8 @@ export function openServerUrlDialog(
           finish({
             kind: "set",
             name: normalizeServerName(parsed.data.name),
+            serverKey: null,
+            signedIn: false,
             url: args.initialUrl,
           });
           return { ok: true };
@@ -181,19 +226,24 @@ export function openServerUrlDialog(
           finish({ kind: "clear" });
           return { ok: true };
         }
-        const normalized = normalizeCustomServerUrl(parsed.data.url);
-        if (normalized === null) {
-          return { ok: false, message: "Enter a valid http(s) URL." };
-        }
+        const connected = await args.connect({
+          address: parsed.data.url,
+          code: parsed.data.code,
+          signal: closing.signal,
+        });
+        if (!connected.ok) return connected;
         finish({
           kind: "set",
           name: normalizeServerName(parsed.data.name),
-          url: normalized,
+          serverKey: connected.serverKey,
+          signedIn: connected.signedIn,
+          url: connected.url,
         });
         return { ok: true };
       },
     );
     ipcMain.on(BB_DESKTOP_SERVER_URL_DIALOG_CANCEL_CHANNEL, handleCancel);
+    ipcMain.on(BB_DESKTOP_SERVER_URL_DIALOG_RESIZE_CHANNEL, handleResize);
     dialogWindow.on("closed", () => {
       finish({ kind: "cancelled" });
     });
@@ -203,7 +253,12 @@ export function openServerUrlDialog(
 
   showDesktopDialogHtml(
     dialogWindow,
-    renderServerUrlDialogHtml(args.mode, args.initialUrl, args.initialName),
+    renderServerUrlDialogHtml({
+      focusCode: args.focusCode ?? false,
+      initialName: args.initialName,
+      initialUrl: args.initialUrl,
+      mode: args.mode,
+    }),
   );
 
   return result;

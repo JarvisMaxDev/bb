@@ -5,8 +5,12 @@ export const BB_DESKTOP_SERVER_URL_DIALOG_SUBMIT_CHANNEL =
 export const BB_DESKTOP_SERVER_URL_DIALOG_CANCEL_CHANNEL =
   "bb-desktop:server-url-dialog:cancel";
 
+export const BB_DESKTOP_SERVER_URL_DIALOG_RESIZE_CHANNEL =
+  "bb-desktop:server-url-dialog:resize";
+
 export const serverUrlDialogSubmitRequestSchema = z
   .object({
+    code: z.string().max(256),
     name: z.string().max(1024),
     url: z.string().max(4096),
   })

@@ -36,7 +36,9 @@ vi.mock("electron", () => ({
   nativeImage: { createFromPath() {} },
   powerMonitor: { on() {} },
   safeStorage: {},
-  session: { defaultSession: { async clearCache() {} } },
+  session: {
+    defaultSession: { async clearCache() {}, setCertificateVerifyProc() {} },
+  },
 }));
 vi.mock("electron-updater", () => ({ autoUpdater: {} }));
 vi.mock("../src/desktop-about-panel.js", () => ({
