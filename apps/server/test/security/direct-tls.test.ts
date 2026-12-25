@@ -8,6 +8,7 @@ import {
 import {
   getExperiments,
   getOwnerUserId,
+  getAppSettings,
   setAppSettings,
   setExperiments,
   setRequireSignIn,
@@ -303,6 +304,9 @@ describe("signing in over direct TLS", () => {
         body: JSON.stringify(turnOff),
       });
       expect(plain.status).toBe(409);
+      expect(getAppSettings(running.db).localNetworkPlainHttpEnabled).toBe(
+        true,
+      );
       const encrypted = await overTls(running, "/api/v1/settings/general", {
         method: "PUT",
         headers,

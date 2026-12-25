@@ -83,6 +83,21 @@ describe("machine server access readiness", () => {
     expect(machineServerAccessReady(status([local, lan]))).toBe(true);
   });
 
+  it("counts a local network that accepts only encrypted connections", () => {
+    const lan = provider({ id: "local-network", routeKind: "local-network" });
+    const access = status([lan]);
+    expect(machineServerAccessReady(access)).toBe(false);
+    expect(
+      machineServerAccessReady({
+        ...access,
+        localNetwork: {
+          ...access.localNetwork,
+          encryptedUrls: ["https://192.168.1.5:38886"],
+        },
+      }),
+    ).toBe(true);
+  });
+
   it("trusts a plugin route that grants addresses per machine", () => {
     const relay = provider({ id: "connect", pluginId: "connect" });
     expect(machineServerAccessReady(status([relay]))).toBe(true);

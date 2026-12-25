@@ -86,3 +86,22 @@ it("leaves the key out on a page that was loaded over unencrypted HTTP", async (
     screen.queryByRole("button", { name: "Copy sign-in link" }),
   ).toBeNull();
 });
+
+it("offers the local network link with the key next to a public address", async () => {
+  expect(await pairFrom("https://bb.example.com")).toBe(
+    "https://bb.example.com/pair#code=ABCDE-FGHJK",
+  );
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  expect(
+    screen.queryByRole("button", { name: "Copy sign-in link" }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Copy local network sign-in link" }),
+  );
+  await vi.waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith(
+      "http://192.168.1.5:38886/pair#code=ABCDE-FGHJK&key=-_-_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ),
+  );
+});

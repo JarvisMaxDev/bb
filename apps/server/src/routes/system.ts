@@ -201,7 +201,7 @@ export function registerSystemRoutes(
         throw new ApiError(
           409,
           "encrypted_connection_required",
-          "This device is connected over unencrypted HTTP, so turning HTTP off would cut it off. Change this on the server computer or over an encrypted connection.",
+          "This device is connected over unencrypted HTTP, so this change would cut it off, because the local network would accept only encrypted connections. Make it on the server computer or over an encrypted connection.",
         );
       }
     });

@@ -5,8 +5,17 @@ export const MACHINE_SERVER_ACCESS_TITLE = "Machines cannot reach this bb yet";
 
 type ServerAccessProvider = ServerAccessStatus["providers"][number];
 
-function providerReachable(provider: ServerAccessProvider): boolean {
+function providerReachable(
+  provider: ServerAccessProvider,
+  access: ServerAccessStatus,
+): boolean {
   if (provider.availability.status !== "available") return false;
+  if (
+    provider.routeKind === "local-network" &&
+    access.localNetwork.encryptedUrls.length > 0
+  ) {
+    return true;
+  }
   if (provider.urls.length === 0) return provider.pluginId !== null;
   return provider.urls.some((url) => !isLocalOnlyUrl(url));
 }
@@ -14,7 +23,10 @@ function providerReachable(provider: ServerAccessProvider): boolean {
 export function machineServerAccessReady(
   access: ServerAccessStatus | undefined,
 ): boolean {
-  return access !== undefined && access.providers.some(providerReachable);
+  return (
+    access !== undefined &&
+    access.providers.some((provider) => providerReachable(provider, access))
+  );
 }
 
 export const MACHINE_SERVER_ACCESS_UNSET_REASON =

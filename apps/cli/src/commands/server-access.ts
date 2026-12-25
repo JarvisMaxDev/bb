@@ -33,8 +33,8 @@ function printLocalNetworkEncryption(config: SystemConfigResponse): void {
   if (serverKey !== null) console.log(`Server key: ${serverKey}`);
   console.log(
     plainHttpEnabled
-      ? "Unencrypted HTTP on the local network: on (browsers, phones and other machines use it; `bb settings general localNetworkPlainHttpEnabled false` turns it off)"
-      : "Unencrypted HTTP on the local network: off",
+      ? 'Unencrypted HTTP on the local network: on (browsers, phones and Windows machines use it, and so does a machine that `bb machine list` marks "not encrypted"; `bb settings general localNetworkPlainHttpEnabled false` turns it off)'
+      : "Unencrypted HTTP on the local network: off (phones and Windows machines can't use this route)",
   );
 }
 

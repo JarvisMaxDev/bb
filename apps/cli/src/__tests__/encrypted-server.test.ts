@@ -558,18 +558,37 @@ describe("signing the CLI in to an encrypted server", () => {
     ).rejects.toThrow(/too long/u);
   });
 
+  async function logOut(serverUrl: string): Promise<string[]> {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`process.exit:${String(code)}`);
+    });
+    const program = new Command();
+    registerAccessCommands(program, () => serverUrl);
+    await program.parseAsync(["node", "bb", "access", "logout"]);
+    return log.mock.calls.map(([line]) => String(line));
+  }
+
+  it("doesn't mention a server key when it forgets a sign-in that had none", async () => {
+    const server = await startBb();
+    await login({ link: linkTo(server) });
+    await unpinServer(server.origin);
+    const [line] = await logOut(server.origin);
+    expect(line).toContain("but that bb was not told");
+    expect(line).not.toContain("and its server key");
+    expect(readServerCredential(server.origin)).toBeNull();
+  });
+
   it("can be logged out of a pinned server that is gone", async () => {
     const server = await startBb();
     await login({ link: linkTo(server) });
     await server.close();
     await expect(cliFetch(server.origin)).rejects.toThrow();
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const program = new Command();
-    registerAccessCommands(program, () => server.origin);
-    await program.parseAsync(["node", "bb", "access", "logout"]);
-    expect(log).toHaveBeenCalledWith(
-      expect.stringMatching(/that bb was not told.*ECONNREFUSED/u),
-    );
+    expect(await logOut(server.origin)).toEqual([
+      expect.stringMatching(
+        /and its server key, but that bb was not told.*ECONNREFUSED/u,
+      ),
+    ]);
     expect(readPinnedServerKey(server.origin)).toBeNull();
     expect(readServerCredential(server.origin)).toBeNull();
   });

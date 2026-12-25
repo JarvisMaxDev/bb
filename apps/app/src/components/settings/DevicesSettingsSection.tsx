@@ -110,22 +110,38 @@ function formatRemaining(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function usePairingLinkTarget(): PairingLinkTarget | null {
+interface PairingLinkTargets {
+  encrypted: PairingLinkTarget | null;
+  primary: PairingLinkTarget | null;
+}
+
+function usePairingLinkTargets(): PairingLinkTargets {
   const config = useSystemConfig().data;
   const pageOrigin = window.location.origin;
   const origin = [pageOrigin, config?.serverUrl].find(
     (url) => url !== undefined && !isLoopbackUrl(url),
   );
-  if (config === undefined) return null;
-  return pairingLinkTarget({
-    connectionTrusted: isTrustedPageConnection(
-      pageOrigin,
-      config.serverAccess.localNetwork.encryptedUrls,
-    ),
-    localNetwork: config.serverAccess.localNetwork,
-    origin: origin === undefined ? null : new URL(origin).origin,
-    plainHttpEnabled: config.generalSettings.localNetworkPlainHttpEnabled,
-  });
+  if (config === undefined) return { encrypted: null, primary: null };
+  const targetFor = (address: string | null) =>
+    pairingLinkTarget({
+      connectionTrusted: isTrustedPageConnection(
+        pageOrigin,
+        config.serverAccess.localNetwork.encryptedUrls,
+      ),
+      localNetwork: config.serverAccess.localNetwork,
+      origin: address,
+      plainHttpEnabled: config.generalSettings.localNetworkPlainHttpEnabled,
+    });
+  const primary = targetFor(
+    origin === undefined ? null : new URL(origin).origin,
+  );
+  return {
+    encrypted:
+      [primary, targetFor(null)].find(
+        (target) => target !== null && target.serverKey !== null,
+      ) ?? null,
+    primary,
+  };
 }
 
 function PairingPanel({
@@ -140,7 +156,7 @@ function PairingPanel({
   const now = useNow(1000);
   const remainingMs = pairing.expiresAt - now;
   const expired = remainingMs <= 0;
-  const target = usePairingLinkTarget();
+  const { encrypted, primary: target } = usePairingLinkTargets();
   const link =
     target === null
       ? null
@@ -203,16 +219,23 @@ function PairingPanel({
               </span>
             )}
           </div>
-          {!expired && link !== null && target?.serverKey != null && (
+          {!expired && encrypted !== null && (
             <div className="flex items-center gap-1 text-xs text-subtle-foreground">
               <span>
-                For an encrypted connection, copy the sign-in link and run{" "}
-                <code>bb access login &quot;&lt;link&gt;&quot;</code> on the
-                other computer.
+                {encrypted === target
+                  ? "For an encrypted connection, copy the sign-in link"
+                  : "For an encrypted connection on the local network, copy the local network sign-in link"}{" "}
+                and run <code>bb access login &quot;&lt;link&gt;&quot;</code> on
+                the other computer, or paste the link in bb Desktop under Server
+                → Add Server.
               </span>
               <CopyButton
-                text={link}
-                label="Copy sign-in link"
+                text={formatPairingLink({ ...encrypted, code: pairing.code })}
+                label={
+                  encrypted === target
+                    ? "Copy sign-in link"
+                    : "Copy local network sign-in link"
+                }
                 className="shrink-0"
               />
             </div>

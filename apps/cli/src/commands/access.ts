@@ -1,5 +1,6 @@
 import { isLoopbackHostname } from "@bb/config/loopback";
 import {
+  encryptedOrigin,
   formatPairingLink,
   pairingLinkTarget,
   type PairingLinkTarget,
@@ -18,7 +19,6 @@ import {
 import { readPinnedServerKey, unpinServer } from "../pinned-servers.js";
 import { getErrorMessage } from "./helpers.js";
 import {
-  encryptedOrigin,
   trustedServerKey,
   UntrustedServerError,
 } from "../server-connection.js";
@@ -149,7 +149,7 @@ export function registerAccessCommands(
         if (link !== null) console.log(`Sign-in link: ${link}`);
         if (target !== null && target.serverKey !== null) {
           console.log(
-            'For an encrypted connection from another computer\'s CLI, run `bb access login "<sign-in link>"` there.',
+            'For an encrypted connection from another computer\'s CLI, run `bb access login "<sign-in link>"` there. In bb Desktop, paste the link under Server → Add Server.',
           );
         }
       }),
