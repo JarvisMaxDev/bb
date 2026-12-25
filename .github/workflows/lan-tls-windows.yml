@@ -1,0 +1,171 @@
+name: Local network TLS on Windows
+
+on:
+  push:
+    branches: [lan-pinned-tls-ci]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lan-tls-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BB_TELEMETRY: "false"
+  NODE_VERSION: "22.x"
+  PNPM_VERSION: "12.26.0"
+  TURBO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  typecheck:
+    name: Typecheck
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install pnpm
+        run: npm install --global pnpm@${{ env.PNPM_VERSION }}
+
+      - name: Install dependencies
+        shell: bash
+        run: bash .github/actions/setup-workspace/install-dependencies.sh --ignore-scripts --filter '!@bb/mobile'
+
+      - name: Typecheck changed packages
+        shell: cmd
+        run: pnpm exec turbo run typecheck --filter=@bb/app --filter=@bb/cli --filter=@bb/desktop --filter=@bb/host-daemon --filter=@bb/server --filter=bb-app --filter=@bb/config --filter=@bb/domain --filter=@bb/host-daemon-contract --filter=@bb/server-contract --filter=@bb/templates --filter=bb-plugin-bb--harness --filter=bb-plugin-bb--mcp --continue --output-logs=errors-only --concurrency=2
+
+  tests:
+    name: Tests (${{ matrix.shard }})
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: server-1
+            filter: --filter=@bb/server
+            concurrency: 4
+            vitest: 1/3
+          - shard: server-2
+            filter: --filter=@bb/server
+            concurrency: 4
+            vitest: 2/3
+          - shard: server-3
+            filter: --filter=@bb/server
+            concurrency: 4
+            vitest: 3/3
+          - shard: app-1
+            filter: --filter=@bb/app
+            concurrency: 2
+            vitest: 1/4
+          - shard: app-2
+            filter: --filter=@bb/app
+            concurrency: 2
+            vitest: 2/4
+          - shard: app-3
+            filter: --filter=@bb/app
+            concurrency: 2
+            vitest: 3/4
+          - shard: app-4
+            filter: --filter=@bb/app
+            concurrency: 2
+            vitest: 4/4
+          - shard: host
+            filter: --filter=@bb/host-daemon --filter=@bb/cli
+            concurrency: 1
+            vitest: ""
+          - shard: packages
+            filter: --filter=@bb/desktop --filter=bb-app --filter=@bb/templates --filter=@bb/config --filter=@bb/domain --filter=@bb/host-daemon-contract --filter=@bb/server-contract
+            concurrency: 2
+            vitest: ""
+          - shard: plugins
+            filter: --filter=bb-plugin-bb--harness --filter=bb-plugin-bb--mcp
+            concurrency: 2
+            vitest: ""
+          - shard: integration
+            filter: --filter=@bb/integration-tests
+            concurrency: 1
+            vitest: ""
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install pnpm
+        run: npm install --global pnpm@${{ env.PNPM_VERSION }}
+
+      - name: Install dependencies
+        shell: bash
+        run: bash .github/actions/setup-workspace/install-dependencies.sh --ignore-scripts --filter '!@bb/mobile'
+
+      - name: Test on Windows
+        shell: cmd
+        env:
+          BB_CI_TEST_SHARD: ${{ matrix.vitest }}
+          BB_TEST_TIMEOUT_SCALE: "2"
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: pnpm exec turbo run test ${{ matrix.filter }} --continue --output-logs=new-only --concurrency=${{ matrix.concurrency }}
+
+  scenario:
+    name: Server, CLI, machine and desktop window
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install pnpm
+        run: npm install --global pnpm@${{ env.PNPM_VERSION }}
+
+      - name: Install dependencies
+        shell: bash
+        run: bash .github/actions/setup-workspace/install-dependencies.sh --ignore-scripts --filter '!@bb/mobile'
+
+      - name: Build bb-app and desktop
+        shell: cmd
+        run: pnpm exec turbo run build --filter=bb-app --filter=@bb/desktop --output-logs=errors-only --concurrency=3
+
+      - name: Download Electron
+        shell: cmd
+        run: pnpm --filter @bb/desktop exec install-electron
+
+      - name: Run the scenario
+        shell: cmd
+        run: node .github/lan-tls/check.mjs --out "${{ runner.temp }}\lan-tls-out"
+
+      - name: Upload redacted logs and screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: lan-tls-windows-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lan-tls-out
+          retention-days: 7
+          if-no-files-found: error
