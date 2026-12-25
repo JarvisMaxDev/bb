@@ -1,0 +1,90 @@
+name: Android pinned TLS probe
+
+on:
+  push:
+    branches: [lan-pinned-tls-android-ci]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lan-tls-android-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BB_TELEMETRY: "false"
+  NODE_VERSION: "22.x"
+  PNPM_VERSION: "12.26.0"
+  TURBO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  probe:
+    name: API ${{ matrix.api-level }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api-level: 24
+            bb: ""
+          - api-level: 28
+            bb: ""
+          - api-level: 36
+            bb: "--bb"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install Java 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build the probe
+        run: |
+          test -d "$ANDROID_HOME/platforms/android-36" ||
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" > /dev/null
+          bash .github/android-pin-probe/build.sh "$RUNNER_TEMP/probe"
+
+      - name: Build bb
+        if: matrix.bb != ''
+        run: |
+          npm install --global "pnpm@$PNPM_VERSION"
+          bash .github/actions/setup-workspace/install-dependencies.sh --filter '!@bb/mobile'
+          pnpm exec turbo run build --filter=bb-app --output-logs=errors-only
+
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the probe
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: node .github/android-pin-probe/run.mjs --apk "$RUNNER_TEMP/probe/probe.apk" --out "$RUNNER_TEMP/probe-out" ${{ matrix.bb }}
+
+      - name: Upload results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: android-pin-probe-api-${{ matrix.api-level }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/probe-out
+          retention-days: 7
+          if-no-files-found: warn
