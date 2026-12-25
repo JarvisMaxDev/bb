@@ -100,7 +100,7 @@ import {
 import {
   captureRequestSource,
   captureRequestUser,
-  captureTrustedRemoteAddress,
+  captureTrustedConnection,
   getRequestSource,
   getTrustedRemoteAddress,
   resolveRequestAccessRoute,
@@ -532,7 +532,7 @@ export function createApp(
     return next();
   });
   app.use("*", async (context, next) => {
-    captureTrustedRemoteAddress(context);
+    captureTrustedConnection(context);
     await resolveRequestAccess(
       context,
       {

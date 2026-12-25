@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { resolveRequestAccess } from "../src/request-access.js";
 import { createAccessService } from "../src/services/access/access-service.js";
 import {
-  captureTrustedRemoteAddress,
+  captureTrustedConnection,
   getTrustedRemoteAddress,
   resolveRequestAccessRoute,
   TRUSTED_REMOTE_ADDRESS_CONTEXT_KEY,
@@ -43,7 +43,7 @@ describe("request context", () => {
       });
       const app = new Hono();
       app.use("*", async (context, next) => {
-        captureTrustedRemoteAddress(context);
+        captureTrustedConnection(context);
         await resolveRequestAccess(
           context,
           {
@@ -76,7 +76,7 @@ describe("request context", () => {
   it("captures the trusted remote address from node connection metadata", async () => {
     const app = new Hono();
     app.use("*", async (context, next) => {
-      captureTrustedRemoteAddress(context);
+      captureTrustedConnection(context);
       await next();
     });
     app.get("/", (context) =>
@@ -101,7 +101,7 @@ describe("request context", () => {
   it("stores undefined when connection metadata is unavailable", async () => {
     const app = new Hono();
     app.get("/", (context) => {
-      captureTrustedRemoteAddress(context);
+      captureTrustedConnection(context);
       return context.json({
         hasAddress:
           context.get(TRUSTED_REMOTE_ADDRESS_CONTEXT_KEY) !== undefined,

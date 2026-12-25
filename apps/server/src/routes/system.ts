@@ -12,9 +12,14 @@ import {
 } from "../services/machines/environment-settings.js";
 import {
   isMachineRequest,
+  isUnencryptedNetworkRequest,
   type RequestAccessReader,
 } from "../request-access.js";
-import { serverAccessOverview } from "../services/machines/server-access.js";
+import { getTrustedRemoteAddress } from "../request-context.js";
+import {
+  isLocalNetworkPlainHttpAllowed,
+  serverAccessOverview,
+} from "../services/machines/server-access.js";
 import { reconcileLocalNetworkAccess } from "../services/server-routes/local-network.js";
 import { isSignInRequired } from "../services/access/require-sign-in.js";
 import { turnSignInOffIfServerRoutesFlips } from "./access.js";
@@ -156,6 +161,9 @@ function resolveSystemServerUrl(
   return forwardedUrl.origin;
 }
 
+type TransportReader = Parameters<typeof isUnencryptedNetworkRequest>[0] &
+  Parameters<typeof getTrustedRemoteAddress>[0];
+
 export function registerSystemRoutes(
   app: Hono,
   deps: ServerAppDeps,
@@ -177,6 +185,28 @@ export function registerSystemRoutes(
   get(routes.attention, (context) =>
     context.json({ hasAttention: hasActiveThreadAttention(deps.db) }),
   );
+
+  function writeRouteSettings(
+    context: RequestAccessReader & TransportReader,
+    write: () => void,
+  ): void {
+    const plainHttpWasAllowed = isLocalNetworkPlainHttpAllowed(deps);
+    turnSignInOffIfServerRoutesFlips(context, deps, () => {
+      write();
+      if (
+        plainHttpWasAllowed &&
+        !isLocalNetworkPlainHttpAllowed(deps) &&
+        isUnencryptedNetworkRequest(context, getTrustedRemoteAddress(context))
+      ) {
+        throw new ApiError(
+          409,
+          "encrypted_connection_required",
+          "This device is connected over unencrypted HTTP, so turning HTTP off would cut it off. Change this on the server computer or over an encrypted connection.",
+        );
+      }
+    });
+    reconcileLocalNetworkAccess();
+  }
 
   function readAppKeybindingOverrides(): AppKeybindingOverrides {
     try {
@@ -363,10 +393,7 @@ export function registerSystemRoutes(
           ? showUnhandledProviderEvents
           : diagnosticValue,
     });
-    turnSignInOffIfServerRoutesFlips(context, deps, () =>
-      setAppSettings(deps.db, updatedSettings),
-    );
-    reconcileLocalNetworkAccess();
+    writeRouteSettings(context, () => setAppSettings(deps.db, updatedSettings));
     if (current.telemetryEnabled && !updatedSettings.telemetryEnabled) {
       deps.telemetry.capture({ name: "telemetry_disabled" });
     }
@@ -400,10 +427,7 @@ export function registerSystemRoutes(
   });
 
   put(routes.experiments, async (context, payload) => {
-    turnSignInOffIfServerRoutesFlips(context, deps, () =>
-      setExperiments(deps.db, payload),
-    );
-    reconcileLocalNetworkAccess();
+    writeRouteSettings(context, () => setExperiments(deps.db, payload));
     await pluginService.experimentsChanged();
     deps.hub.notifySystem(["config-changed"]);
     return context.json(getExperiments(deps.db));

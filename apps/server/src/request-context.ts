@@ -1,3 +1,5 @@
+import { IncomingMessage } from "node:http";
+import { TLSSocket } from "node:tls";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import {
   APP_SURFACE_API,
@@ -12,6 +14,7 @@ import { getOwnerUserId, getThread, type DbConnection } from "@bb/db";
 import type { Context } from "hono";
 import { ApiError } from "./errors.js";
 import {
+  DIRECT_TLS_CONTEXT_KEY,
   getRequestAccess,
   isAuthenticatedAccess,
   isLoopbackPeer,
@@ -44,7 +47,15 @@ declare module "hono" {
   }
 }
 
-export function captureTrustedRemoteAddress(context: Context): void {
+function arrivedOverTls(context: Context): boolean {
+  const incoming: unknown = context.env?.incoming;
+  return (
+    incoming instanceof IncomingMessage && incoming.socket instanceof TLSSocket
+  );
+}
+
+export function captureTrustedConnection(context: Context): void {
+  context.set(DIRECT_TLS_CONTEXT_KEY, arrivedOverTls(context));
   try {
     context.set(
       TRUSTED_REMOTE_ADDRESS_CONTEXT_KEY,

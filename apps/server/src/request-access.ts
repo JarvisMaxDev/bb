@@ -20,6 +20,7 @@ import type { MachineAuthService } from "./services/machine-auth.js";
 export const TUNNEL_MARKER_HEADER_NAME = "x-bb-tunnel-marker";
 const GATE_HEADER_PREFIX = "x-bb-gate-";
 const REQUEST_ACCESS_CONTEXT_KEY = "bbRequestAccess";
+export const DIRECT_TLS_CONTEXT_KEY = "bbDirectTls";
 export const UNAUTHENTICATED_MESSAGE =
   "Sign in to this bb first: get a pairing code from `bb access pair` on the server machine or Settings → Devices on a signed-in device, then enter it on bb's sign-in screen (reload any open bb page) or run `bb access login --code <code>`. On the server machine the bb CLI signs in with <data dir>/local-access-token; set BB_DATA_DIR if bb uses another data directory.";
 export const CREDENTIAL_REQUIRES_HTTPS_MESSAGE =
@@ -58,11 +59,16 @@ export function accessProblemMessage(problem: AccessProblem): string {
 
 declare module "hono" {
   interface ContextVariableMap {
+    [DIRECT_TLS_CONTEXT_KEY]: boolean;
     [REQUEST_ACCESS_CONTEXT_KEY]: RequestAccess;
   }
 }
 
 type RequestReader = Pick<Context, "req">;
+export interface DirectTlsReader {
+  get(key: typeof DIRECT_TLS_CONTEXT_KEY): boolean | undefined;
+}
+type RequestTransportReader = RequestReader & DirectTlsReader;
 
 export interface RequestAccessDeps {
   access: AccessService;
@@ -76,8 +82,16 @@ export interface RequestAccessReader {
   get(key: typeof REQUEST_ACCESS_CONTEXT_KEY): RequestAccess | undefined;
 }
 
-export function accessCookieName(serverPort: number): string {
-  return `bb_session_${serverPort}`;
+export function accessCookieName(
+  context: DirectTlsReader,
+  serverPort: number,
+): string {
+  const name = `bb_session_${serverPort}`;
+  return isDirectTlsRequest(context) ? `__Host-${name}` : name;
+}
+
+export function isDirectTlsRequest(context: DirectTlsReader): boolean {
+  return context.get(DIRECT_TLS_CONTEXT_KEY) === true;
 }
 
 function stripIpv4MappedPrefix(address: string): string {
@@ -103,16 +117,24 @@ function headerList(value: string | undefined): string[] {
 }
 
 export function isHttpsRequest(
-  context: RequestReader,
+  context: RequestTransportReader,
   remoteAddress: string | undefined,
 ): boolean {
+  if (isDirectTlsRequest(context)) return true;
   if (!isLoopbackPeer(remoteAddress)) return false;
   const proto = headerList(context.req.header("x-forwarded-proto"))[0];
   return proto?.toLowerCase() === "https";
 }
 
+export function isUnencryptedNetworkRequest(
+  context: RequestTransportReader,
+  remoteAddress: string | undefined,
+): boolean {
+  return !isLoopbackPeer(remoteAddress) && !isDirectTlsRequest(context);
+}
+
 export function requestOrigin(
-  context: RequestReader,
+  context: RequestTransportReader,
   remoteAddress: string | undefined,
 ): string {
   const origin = context.req.header("origin");
@@ -182,7 +204,7 @@ function rejected(problem: AccessProblem | null): RequestAccess {
 }
 
 export function requestUrlForDpop(
-  context: RequestReader,
+  context: RequestTransportReader,
   remoteAddress: string | undefined,
 ): string {
   const forwardedHost = isLoopbackPeer(remoteAddress)
@@ -272,7 +294,10 @@ async function directAccess(
       https,
     );
   }
-  const cookie = getCookie(context, accessCookieName(deps.config.serverPort));
+  const cookie = getCookie(
+    context,
+    accessCookieName(context, deps.config.serverPort),
+  );
   if (cookie !== undefined) {
     const credential = deps.access.credentialForToken(cookie);
     if (credential !== null) return credentialAccess(credential, https);

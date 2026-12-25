@@ -15,7 +15,9 @@ import { serialize } from "hono/utils/cookie";
 import { ApiError } from "../errors.js";
 import {
   accessCookieName,
+  type DirectTlsReader,
   getRequestAccess,
+  isDirectTlsRequest,
   isHttpsRequest,
   requestOrigin,
   requestUrlForDpop,
@@ -108,12 +110,16 @@ function sessionResponse(
 }
 
 function clearAccessCookie(
-  context: Pick<Context, "header">,
+  context: Pick<Context, "header"> & DirectTlsReader,
   cookieName: string,
 ): void {
   context.header(
     "set-cookie",
-    serialize(cookieName, "", { maxAge: 0, path: "/" }),
+    serialize(cookieName, "", {
+      maxAge: 0,
+      path: "/",
+      secure: isDirectTlsRequest(context),
+    }),
     { append: true },
   );
 }
@@ -241,7 +247,8 @@ export function registerAccessRoutes(app: Hono, deps: AccessRouteDeps): void {
       new ApiError(400, "invalid_request", message),
   });
   const routes = publicApiRoutes.access;
-  const cookieName = (): string => accessCookieName(deps.config.serverPort);
+  const cookieName = (context: DirectTlsReader): string =>
+    accessCookieName(context, deps.config.serverPort);
 
   get(routes.session, (context) => {
     context.header("cache-control", "no-store");
@@ -259,10 +266,10 @@ export function registerAccessRoutes(app: Hono, deps: AccessRouteDeps): void {
   });
 
   const setSessionCookie = (
-    context: Pick<Context, "header">,
+    context: Pick<Context, "header"> & DirectTlsReader,
     token: string,
     secure: boolean,
-  ): void => setAccessCookie(context, cookieName(), token, secure);
+  ): void => setAccessCookie(context, cookieName(context), token, secure);
 
   put(routes.setRequireSignIn, (context, payload) => {
     context.header("cache-control", "no-store");
@@ -410,7 +417,7 @@ export function registerAccessRoutes(app: Hono, deps: AccessRouteDeps): void {
     return context.json({
       credential: credentialResponse(issued.credential, issued.credential.id),
       token: issued.token,
-      cookieName: cookieName(),
+      cookieName: cookieName(context),
       expiresAt: issued.credential.expiresAt,
     });
   });
@@ -434,7 +441,7 @@ export function registerAccessRoutes(app: Hono, deps: AccessRouteDeps): void {
     return context.json({
       credential: credentialResponse(issued.credential, device.id),
       token: issued.token,
-      cookieName: cookieName(),
+      cookieName: cookieName(context),
       expiresAt: issued.credential.expiresAt,
     });
   });
@@ -467,14 +474,14 @@ export function registerAccessRoutes(app: Hono, deps: AccessRouteDeps): void {
       );
     }
     if (id === currentCredentialId(getRequestAccess(context))) {
-      clearAccessCookie(context, cookieName());
+      clearAccessCookie(context, cookieName(context));
     }
     return context.json({ revoked: true });
   });
 
   post(routes.signOut, (context) => {
     const credentialId = currentCredentialId(getRequestAccess(context));
-    clearAccessCookie(context, cookieName());
+    clearAccessCookie(context, cookieName(context));
     return context.json({
       signedOut:
         credentialId !== null && deps.access.revokeCredential(credentialId),
