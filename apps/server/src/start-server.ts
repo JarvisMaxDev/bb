@@ -83,12 +83,14 @@ import {
   repairLastServerMoveHostName,
 } from "./services/server-move/pending-boot.js";
 import { Server as HttpServer } from "node:http";
+import { readOrCreateServerIdentity } from "./services/server-routes/server-key.js";
 import {
   LocalNetworkAccess,
   setLocalNetworkAccess,
 } from "./services/server-routes/local-network.js";
 import {
   isLocalNetworkOn,
+  isLocalNetworkPlainHttpAllowed,
   refreshServerAccessOrigins,
 } from "./services/machines/server-access.js";
 import { createConnectHold } from "./services/server-move/connect-hold.js";
@@ -394,6 +396,9 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     platform: process.platform,
     windowsUserPath: createWindowsUserPath(process.env),
   });
+  const serverIdentity = await readOrCreateServerIdentity(
+    runtimeConfig.dataDir,
+  );
   const access = createAccessService({
     db,
     localToken: await readOrCreateLocalAccessToken(runtimeConfig.dataDir),
@@ -555,8 +560,10 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
   const localNetwork = new LocalNetworkAccess({
     bindHost: serverConfig.BB_SERVER_BIND_HOST,
     port: serverConfig.BB_SERVER_PORT,
+    identity: serverIdentity,
     logger,
     isEnabled: () => isLocalNetworkOn({ db }),
+    isPlainHttpAllowed: () => isLocalNetworkPlainHttpAllowed({ db }),
   });
   setLocalNetworkAccess(localNetwork);
   if (pendingServerMove === null) localNetwork.attach(server);
@@ -640,7 +647,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
       stopDaemonLivenessChecks();
       stopRouteRefresh();
       clearInterval(routeRefreshInterval);
-      localNetwork.stop();
+      localNetwork.stopListeners();
       setLocalNetworkAccess(null);
       if (sweepInterval !== null) {
         clearInterval(sweepInterval);
@@ -664,6 +671,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
         });
       });
       await closeWebSockets();
+      localNetwork.stop();
       await closeServer;
       await telemetry.stop();
       await walCheckpointer.stop();

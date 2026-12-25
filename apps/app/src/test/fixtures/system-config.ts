@@ -19,6 +19,8 @@ export function makeSystemConfig(
       localNetwork: {
         bindHost: "127.0.0.1",
         addresses: [],
+        encryptedUrls: [],
+        serverKey: null,
         listenerError: null,
       },
     },

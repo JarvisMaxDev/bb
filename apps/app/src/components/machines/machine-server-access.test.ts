@@ -26,7 +26,13 @@ function status(providers: Provider[]): ServerAccessStatus {
     providers,
     effectiveUrl: null,
     urlSource: null,
-    localNetwork: { bindHost: "127.0.0.1", addresses: [], listenerError: null },
+    localNetwork: {
+      bindHost: "127.0.0.1",
+      addresses: [],
+      encryptedUrls: [],
+      serverKey: null,
+      listenerError: null,
+    },
   };
 }
 

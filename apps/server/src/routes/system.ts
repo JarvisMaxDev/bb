@@ -15,6 +15,7 @@ import {
   type RequestAccessReader,
 } from "../request-access.js";
 import { serverAccessOverview } from "../services/machines/server-access.js";
+import { reconcileLocalNetworkAccess } from "../services/server-routes/local-network.js";
 import { isSignInRequired } from "../services/access/require-sign-in.js";
 import { turnSignInOffIfServerRoutesFlips } from "./access.js";
 import {
@@ -348,6 +349,9 @@ export function registerSystemRoutes(
       confirmDesktopQuit:
         settings.confirmDesktopQuit ?? current.confirmDesktopQuit,
       earlyAdopter: settings.earlyAdopter ?? current.earlyAdopter,
+      localNetworkPlainHttpEnabled:
+        settings.localNetworkPlainHttpEnabled ??
+        current.localNetworkPlainHttpEnabled,
       onboardingCompletedAt:
         settings.onboardingCompletedAt === undefined
           ? current.onboardingCompletedAt
@@ -362,6 +366,7 @@ export function registerSystemRoutes(
     turnSignInOffIfServerRoutesFlips(context, deps, () =>
       setAppSettings(deps.db, updatedSettings),
     );
+    reconcileLocalNetworkAccess();
     if (current.telemetryEnabled && !updatedSettings.telemetryEnabled) {
       deps.telemetry.capture({ name: "telemetry_disabled" });
     }
@@ -398,6 +403,7 @@ export function registerSystemRoutes(
     turnSignInOffIfServerRoutesFlips(context, deps, () =>
       setExperiments(deps.db, payload),
     );
+    reconcileLocalNetworkAccess();
     await pluginService.experimentsChanged();
     deps.hub.notifySystem(["config-changed"]);
     return context.json(getExperiments(deps.db));

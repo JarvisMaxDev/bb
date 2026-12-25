@@ -537,6 +537,8 @@ export const serverAccessStatusSchema = z.object({
   localNetwork: z.object({
     bindHost: z.enum(["127.0.0.1", "0.0.0.0"]),
     addresses: z.array(z.string()),
+    encryptedUrls: z.array(z.string().url()),
+    serverKey: z.string().nullable(),
     listenerError: z.string().nullable(),
   }),
 });

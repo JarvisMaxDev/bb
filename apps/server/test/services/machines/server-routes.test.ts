@@ -1,7 +1,8 @@
 import { createServer, type Server } from "node:http";
 import { connect, type AddressInfo } from "node:net";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  getExperiments,
   getHost,
   getLatestSessionForHost,
   getOrCreateServerId,
@@ -15,6 +16,7 @@ import { defaultAppSettings } from "@bb/domain";
 import type { ServerAccessProviderDeclaration } from "@get-bb/plugin-sdk";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@bb/host-daemon-contract";
 import {
+  isLocalNetworkPlainHttpAllowed,
   routesForHost,
   serverAccess,
   serverAccessOverview,
@@ -25,7 +27,9 @@ import {
   LocalNetworkAccess,
   setLocalNetworkAccess,
 } from "../../../src/services/server-routes/local-network.js";
+import type { ServerIdentity } from "../../../src/services/server-routes/server-key.js";
 import { feedRawDaemonWebSocketMessage } from "../../helpers/daemon-ws.js";
+import { createTestServerIdentity } from "../../helpers/server-identity.js";
 import { seedHostSession } from "../../helpers/seed.js";
 import {
   createTestDaemonHostKey,
@@ -98,6 +102,11 @@ function relay(
   };
 }
 
+let IDENTITY: ServerIdentity;
+beforeAll(async () => {
+  IDENTITY = await createTestServerIdentity();
+});
+
 function installProviders(...providers: ServerAccessProviderDeclaration[]) {
   setServerAccessBridge({
     list: () =>
@@ -106,12 +115,14 @@ function installProviders(...providers: ServerAccessProviderDeclaration[]) {
   });
 }
 
-function installLan(enabled: () => boolean) {
+function installLan(enabled: () => boolean, plainHttpAllowed = true) {
   setLocalNetworkAccess(
     new LocalNetworkAccess({
       bindHost: "0.0.0.0",
       port: 38886,
       logger: { info: () => {}, warn: () => {} },
+      identity: IDENTITY,
+      isPlainHttpAllowed: () => plainHttpAllowed,
       isEnabled: enabled,
       readInterfaces: LAN_INTERFACES,
     }),
@@ -150,6 +161,8 @@ describe("server routes", () => {
         bindHost: "0.0.0.0",
         port: 38886,
         logger: { info: () => {}, warn: () => {} },
+        identity: IDENTITY,
+        isPlainHttpAllowed: () => true,
         isEnabled: () => true,
         readInterfaces: interfaces,
         findPrimaryAddress: async () => primary,
@@ -194,6 +207,8 @@ describe("server routes", () => {
         bindHost: "127.0.0.1",
         port,
         logger: { info: () => {}, warn: () => {} },
+        identity: IDENTITY,
+        isPlainHttpAllowed: () => true,
         isEnabled: () => enabled,
         readInterfaces: () => ({
           en0: [
@@ -236,6 +251,40 @@ describe("server routes", () => {
     },
   );
 
+  it.skipIf(lanAddress === undefined)(
+    "never answers plain HTTP it refuses, not even while the server stops",
+    async () => {
+      const address = lanAddress ?? "";
+      const target = createServer((_request, response) => response.end("bb"));
+      await new Promise<void>((resolve) =>
+        target.listen(0, "0.0.0.0", () => resolve()),
+      );
+      const { port } = target.address() as AddressInfo;
+      const access = new LocalNetworkAccess({
+        bindHost: "0.0.0.0",
+        port,
+        logger: { info: () => {}, warn: () => {} },
+        identity: IDENTITY,
+        isPlainHttpAllowed: () => false,
+        isEnabled: () => true,
+      });
+      const status = async () =>
+        (await fetch(`http://${address}:${String(port)}/`)).status;
+      try {
+        access.attach(target);
+        expect(await status()).toBe(403);
+        access.stopListeners();
+        expect(await status()).toBe(403);
+        access.stop();
+        await expect(status()).rejects.toThrow();
+      } finally {
+        access.stop();
+        target.closeAllConnections();
+        await new Promise<void>((resolve) => target.close(() => resolve()));
+      }
+    },
+  );
+
   it("advertises the local network as soon as it is turned on, before its listeners are reconciled", async () => {
     await withTestHarness(async ({ deps }) => {
       setExperiments(deps.db, { serverRoutes: true });
@@ -250,6 +299,8 @@ describe("server routes", () => {
         bindHost: "127.0.0.1",
         port: 38886,
         logger: { info: () => {}, warn: () => {} },
+        identity: IDENTITY,
+        isPlainHttpAllowed: () => true,
         isEnabled: () => enabled,
         readInterfaces: LAN_INTERFACES,
       });
@@ -270,6 +321,91 @@ describe("server routes", () => {
         access.stop();
       }
     });
+  });
+
+  it("keeps refusing plain HTTP when the Local network route is removed", async () => {
+    await withTestHarness(async ({ db }) => {
+      setExperiments(db, { serverRoutes: true });
+      setRequireSignIn(db, true);
+      setAppSettings(db, {
+        ...defaultAppSettings,
+        localNetworkEnabled: true,
+        localNetworkPlainHttpEnabled: false,
+      });
+      expect(isLocalNetworkPlainHttpAllowed({ db })).toBe(false);
+      setAppSettings(db, {
+        ...defaultAppSettings,
+        localNetworkEnabled: false,
+        localNetworkPlainHttpEnabled: false,
+      });
+      expect(isLocalNetworkPlainHttpAllowed({ db })).toBe(false);
+      setExperiments(db, { serverRoutes: false });
+      expect(isLocalNetworkPlainHttpAllowed({ db })).toBe(true);
+    });
+  });
+
+  it("applies the HTTP switch before it waits for plugins", async () => {
+    const server = await startTestServer();
+    const access = new LocalNetworkAccess({
+      bindHost: "127.0.0.1",
+      port: 38886,
+      logger: { info: () => {}, warn: () => {} },
+      identity: IDENTITY,
+      isPlainHttpAllowed: () => isLocalNetworkPlainHttpAllowed(server),
+      isEnabled: () => false,
+      readInterfaces: LAN_INTERFACES,
+    });
+    try {
+      setExperiments(server.db, { serverRoutes: true });
+      setLocalNetworkAccess(access);
+      const steps: string[] = [];
+      vi.spyOn(access, "reconcile").mockImplementation(() => {
+        steps.push(
+          isLocalNetworkPlainHttpAllowed(server) ? "allowed" : "refused",
+        );
+      });
+      vi.spyOn(server.pluginService, "experimentsChanged").mockImplementation(
+        async () => {
+          steps.push("plugins");
+        },
+      );
+      const response = await fetch(
+        `${server.baseUrl}/api/v1/settings/general`,
+        {
+          method: "PUT",
+          headers: {
+            authorization: server.localAuthorization,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            ...defaultAppSettings,
+            localNetworkPlainHttpEnabled: false,
+          }),
+        },
+      );
+      expect(response.status).toBe(200);
+      expect(steps.slice(0, 2)).toEqual(["refused", "plugins"]);
+
+      const experiments = getExperiments(server.db);
+      setExperiments(server.db, { ...experiments, serverRoutes: false });
+      steps.length = 0;
+      const turnedOn = await fetch(
+        `${server.baseUrl}/api/v1/settings/experiments`,
+        {
+          method: "PUT",
+          headers: {
+            authorization: server.localAuthorization,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ ...experiments, serverRoutes: true }),
+        },
+      );
+      expect(turnedOn.status).toBe(200);
+      expect(steps.slice(0, 2)).toEqual(["refused", "plugins"]);
+    } finally {
+      vi.restoreAllMocks();
+      await server.close();
+    }
   });
 
   it("keeps one server id across reads", async () => {
@@ -342,7 +478,26 @@ describe("server routes", () => {
       expect(overview.status.localNetwork).toEqual({
         bindHost: "0.0.0.0",
         addresses: ["192.168.1.5"],
+        encryptedUrls: ["https://192.168.1.5:38886"],
+        serverKey: IDENTITY.serverKey,
         listenerError: null,
+      });
+
+      installLan(() => true, false);
+      const encryptedOnly = await serverAccessOverview(deps);
+      expect(encryptedOnly.routes.map((route) => route.url)).toEqual([
+        "https://relay.example.com",
+        "https://bb.example.com",
+      ]);
+      expect(encryptedOnly.status.localNetwork.encryptedUrls).toEqual([
+        "https://192.168.1.5:38886",
+      ]);
+      const local = encryptedOnly.status.providers.find(
+        (entry) => entry.id === "local-network",
+      );
+      expect(local?.availability).toMatchObject({
+        status: "unavailable",
+        message: expect.stringContaining("Allow unencrypted HTTP"),
       });
     });
   });

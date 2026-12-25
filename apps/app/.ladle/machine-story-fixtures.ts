@@ -57,6 +57,8 @@ function withConnect(
     localNetwork: {
       bindHost: "127.0.0.1",
       addresses: ["192.168.1.5"],
+      encryptedUrls: [],
+      serverKey: null,
       listenerError: null,
     },
   };

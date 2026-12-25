@@ -1,4 +1,4 @@
-import { chmod, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { X509Certificate } from "node:crypto";
 import { serverKeyPin } from "@bb/config/self-signed-certificate";
@@ -12,7 +12,7 @@ describe("server key", () => {
     const first = await readOrCreateServerIdentity(dataDir);
     const stored = await readFile(join(dataDir, "server-key"), "utf8");
     const second = await readOrCreateServerIdentity(dataDir);
-    expect(second.serverKey).toBe(first.serverKey);
+    expect(second).toEqual(first);
     expect(await readFile(join(dataDir, "server-key"), "utf8")).toBe(stored);
     expect(
       serverKeyPin(new X509Certificate(second.certificate).publicKey),
@@ -25,6 +25,8 @@ describe("server key", () => {
       Array.from({ length: 4 }, () => readOrCreateServerIdentity(dataDir)),
     );
     expect(new Set(identities.map((entry) => entry.serverKey)).size).toBe(1);
+    expect(new Set(identities.map((entry) => entry.certificate)).size).toBe(1);
+    expect(await readdir(dataDir)).toEqual(["server-key"]);
   });
 
   it.skipIf(process.platform === "win32")(
@@ -40,6 +42,37 @@ describe("server key", () => {
       expect(await mode()).toBe(0o600);
     },
   );
+
+  it("refuses a key whose certificate belongs to another key", async () => {
+    const [mine, other] = [
+      await readOrCreateServerIdentity(await makeTempDir()),
+      await readOrCreateServerIdentity(await makeTempDir()),
+    ];
+    const dataDir = await makeTempDir();
+    await writeFile(
+      join(dataDir, "server-key"),
+      `${mine.privateKey}${other.certificate}`,
+    );
+    await expect(readOrCreateServerIdentity(dataDir)).rejects.toThrow(
+      /is damaged/u,
+    );
+  });
+
+  it("refuses a certificate whose signature is damaged", async () => {
+    const dataDir = await makeTempDir();
+    const path = join(dataDir, "server-key");
+    const { certificate, privateKey } =
+      await readOrCreateServerIdentity(dataDir);
+    const der = Buffer.from(new X509Certificate(certificate).raw);
+    der[der.length - 1]! ^= 1;
+    await writeFile(
+      path,
+      `${privateKey}-----BEGIN CERTIFICATE-----\n${der.toString("base64")}\n-----END CERTIFICATE-----\n`,
+    );
+    await expect(readOrCreateServerIdentity(dataDir)).rejects.toThrow(
+      /is damaged/u,
+    );
+  });
 
   it.each(["not a key\n", "\n"])(
     "refuses a damaged file (%j) and leaves it in place",

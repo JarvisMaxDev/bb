@@ -7,7 +7,10 @@ import {
 } from "../../src/services/access/access-service.js";
 import { setPluginEnvironmentProviderBridge } from "../../src/services/plugins/plugin-environment-provider-registry.js";
 import { clearAllThreadProvisionSchedules } from "../../src/services/threads/thread-startup-store.js";
+import { acceptTlsOnHttpServer } from "../../src/services/server-routes/tls-listener.js";
+import { readOrCreateServerIdentity } from "../../src/services/server-routes/server-key.js";
 import { mkdtemp, rm } from "node:fs/promises";
+import { Server as HttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
@@ -88,6 +91,8 @@ export interface TestAppHarness {
 
 export interface RunningTestServer extends TestAppHarness {
   baseUrl: string;
+  tlsUrl: string;
+  serverKey: string;
   localAuthorization: string;
   /** Stop listening and shut the app down, keeping its data directory and database for a restart. */
   stop(): Promise<void>;
@@ -478,16 +483,25 @@ export async function withTestHarness<T>(
 registerTestHarnessWarmup(() => withTestHarness(async () => undefined));
 
 export async function startTestServer(
-  overrides: TestAppHarnessConfigOverrides & { listenPort?: number } = {},
+  overrides: TestAppHarnessConfigOverrides & {
+    listenHost?: string;
+    listenPort?: number;
+    isPlainHttpAllowed?: () => boolean;
+  } = {},
 ): Promise<RunningTestServer> {
-  const { listenPort = 0, ...harnessOverrides } = overrides;
+  const {
+    listenHost = TEST_SERVER_HOST,
+    listenPort = 0,
+    isPlainHttpAllowed = () => true,
+    ...harnessOverrides
+  } = overrides;
   const harness = await createTestAppHarness(harnessOverrides);
   let addressInfo: AddressInfo | null = null;
   const { app, closeWebSockets, injectWebSocket, pluginService, serverMove } =
     createApp(harness.deps);
   const server = serve(
     {
-      hostname: TEST_SERVER_HOST,
+      hostname: listenHost,
       port: listenPort,
       fetch: app.fetch,
     },
@@ -495,6 +509,9 @@ export async function startTestServer(
       addressInfo = info;
     },
   );
+  if (!(server instanceof HttpServer)) throw new Error("expected HTTP/1.1");
+  const identity = await readOrCreateServerIdentity(harness.config.dataDir);
+  const tls = acceptTlsOnHttpServer({ server, identity, isPlainHttpAllowed });
   injectWebSocket(server);
 
   while (!addressInfo) {
@@ -515,6 +532,7 @@ export async function startTestServer(
     if (dropConnections && "closeAllConnections" in server) {
       server.closeAllConnections();
     }
+    tls.close();
     await closeWebSockets();
     await closeServer;
     await pluginService.stop();
@@ -525,7 +543,9 @@ export async function startTestServer(
     app,
     pluginService,
     serverMove,
-    baseUrl: `http://${TEST_SERVER_HOST}:${resolvedAddress.port}`,
+    baseUrl: `http://${listenHost}:${resolvedAddress.port}`,
+    tlsUrl: `https://${listenHost}:${resolvedAddress.port}`,
+    serverKey: identity.serverKey,
     localAuthorization: await localAuthorization(harness.config.dataDir),
     async stop(): Promise<void> {
       await stopListening(true);

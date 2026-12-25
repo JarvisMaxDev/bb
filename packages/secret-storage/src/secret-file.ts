@@ -1,5 +1,15 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  link,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 interface SecretFileLocation {
@@ -9,6 +19,43 @@ interface SecretFileLocation {
 
 type ReadOrCreateSecretFileArgs = SecretFileLocation &
   ({ bytes: number; encoding: BufferEncoding } | { generate: () => string });
+
+function isExistsError(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "EEXIST";
+}
+
+async function createInPlace(path: string, value: string): Promise<void> {
+  const file = await open(path, "wx", 0o600);
+  try {
+    await file.writeFile(value, "utf8");
+    await file.sync();
+  } catch (error) {
+    await rm(path, { force: true });
+    throw error;
+  } finally {
+    await file.close();
+  }
+}
+
+async function createWholeFile(path: string, value: string): Promise<void> {
+  const tempPath = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await writeFile(tempPath, value, {
+      encoding: "utf8",
+      flag: "wx",
+      flush: true,
+      mode: 0o600,
+    });
+    try {
+      await link(tempPath, path);
+    } catch (error) {
+      if (isExistsError(error)) throw error;
+      await createInPlace(path, value);
+    }
+  } finally {
+    await rm(tempPath, { force: true });
+  }
+}
 
 export async function readOrCreateSecretFile(
   args: ReadOrCreateSecretFileArgs,
@@ -34,11 +81,7 @@ export async function readOrCreateSecretFile(
       ? args.generate().trim()
       : randomBytes(args.bytes).toString(args.encoding);
   try {
-    await writeFile(secretPath, `${generatedSecret}\n`, {
-      encoding: "utf8",
-      flag: "wx",
-      mode: 0o600,
-    });
+    await createWholeFile(secretPath, `${generatedSecret}\n`);
     return generatedSecret;
   } catch (error) {
     const errorCode =
@@ -68,6 +111,11 @@ export async function writeSecretFile(
     await rm(tempPath, { force: true });
     throw error;
   }
+}
+
+export async function restrictSecretFileToOwner(path: string): Promise<void> {
+  if (process.platform === "win32") return;
+  if (((await stat(path)).mode & 0o077) !== 0) await chmod(path, 0o600);
 }
 
 export async function deleteSecretFile(path: string): Promise<void> {

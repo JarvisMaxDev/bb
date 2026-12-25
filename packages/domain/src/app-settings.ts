@@ -61,11 +61,18 @@ export const appSettingsSchema = z
     machineGitCredentialsEnabled: z.boolean(),
     serverAccessOrder: z.array(z.string().min(1)),
     localNetworkEnabled: z.boolean(),
+    localNetworkPlainHttpEnabled: z.boolean(),
     onboardingCompletedAt: z.string().min(1).nullable(),
     earlyAdopter: z.boolean(),
   })
   .strict();
 export type AppSettings = z.infer<typeof appSettingsSchema>;
+
+export const appSettingsFromOlderServerSchema = appSettingsSchema
+  .strip()
+  .extend({
+    localNetworkPlainHttpEnabled: z.boolean().optional(),
+  });
 
 export const defaultAppSettings: AppSettings = {
   showKeyboardHints: true,
@@ -88,6 +95,7 @@ export const defaultAppSettings: AppSettings = {
   machineServerUrl: null,
   serverAccessOrder: [],
   localNetworkEnabled: false,
+  localNetworkPlainHttpEnabled: true,
   machineGitCredentialsEnabled: true,
   onboardingCompletedAt: null,
   earlyAdopter: false,
@@ -124,6 +132,7 @@ export const appSettingsUpdateSchema = z.union([
     showUnhandledProviderEvents: z.boolean().optional(),
     onboardingCompletedAt: z.string().min(1).nullable().optional(),
     earlyAdopter: z.boolean().optional(),
+    localNetworkPlainHttpEnabled: z.boolean().optional(),
   }),
   appSettingsSchema.omit({ showDiagnosticEvents: true }).extend({
     idleProviderSessionTimeoutMinutes:
@@ -139,6 +148,7 @@ export const appSettingsUpdateSchema = z.union([
     showUnhandledProviderEvents: z.boolean(),
     onboardingCompletedAt: z.string().min(1).nullable().optional(),
     earlyAdopter: z.boolean().optional(),
+    localNetworkPlainHttpEnabled: z.boolean().optional(),
   }),
 ]);
 export type AppSettingsUpdate = z.infer<typeof appSettingsUpdateSchema>;

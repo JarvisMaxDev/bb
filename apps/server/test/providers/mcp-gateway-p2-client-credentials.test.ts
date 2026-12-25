@@ -259,7 +259,11 @@ it("a machine sign-in set from a terminal serves a native agent and bb harness, 
   ]) {
     expect(stored).not.toContain(secret);
   }
-  expect(stored).not.toContain("BEGIN PRIVATE KEY");
+  const ownServerKey = readFileSync(
+    join(rig.server.config.dataDir, "server-key"),
+    "utf8",
+  );
+  expect(stored.replace(ownServerKey, "")).not.toContain("BEGIN PRIVATE KEY");
 
   const downAuthSocket = await listen();
   const downMcpSocket = await listen();

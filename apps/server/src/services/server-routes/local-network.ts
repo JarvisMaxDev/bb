@@ -5,6 +5,8 @@ import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { isLoopbackHostname } from "@bb/config/loopback";
 import type { ServerBindHost } from "@bb/config/server";
 import type { ServerLogger } from "../../types.js";
+import type { ServerIdentity } from "./server-key.js";
+import { acceptTlsOnHttpServer, type TlsListener } from "./tls-listener.js";
 
 export const LOCAL_NETWORK_RESCAN_INTERVAL_MS = 30_000;
 
@@ -12,6 +14,8 @@ export interface LocalNetworkState {
   bindHost: ServerBindHost;
   addresses: string[];
   urls: string[];
+  encryptedUrls: string[];
+  serverKey: string | null;
   listenerError: string | null;
 }
 
@@ -86,8 +90,10 @@ function reachableAddresses(
 export interface LocalNetworkAccessOptions {
   bindHost: ServerBindHost;
   port: number;
+  identity: ServerIdentity;
   logger: Pick<ServerLogger, "info" | "warn">;
   isEnabled(): boolean;
+  isPlainHttpAllowed(): boolean;
   readInterfaces?: ReadInterfaces;
   findPrimaryAddress?: () => Promise<string | null>;
 }
@@ -95,10 +101,12 @@ export interface LocalNetworkAccessOptions {
 interface LocalNetworkListener {
   server: Server;
   sockets: Set<Socket>;
+  tls: TlsListener;
 }
 
 function closeListener(listener: LocalNetworkListener): void {
   listener.server.close();
+  listener.tls.close();
   for (const socket of listener.sockets) socket.destroy();
   listener.sockets.clear();
 }
@@ -107,6 +115,7 @@ export class LocalNetworkAccess {
   private readonly listeners = new Map<string, LocalNetworkListener>();
   private readonly failures = new Map<string, string>();
   private target: Server | null = null;
+  private targetTls: TlsListener | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private primary: string | null = null;
 
@@ -142,15 +151,24 @@ export class LocalNetworkAccess {
     return {
       bindHost: this.options.bindHost,
       addresses,
-      urls: addresses.map(
-        (address) => `http://${address}:${String(this.options.port)}`,
+      urls: this.options.isPlainHttpAllowed()
+        ? addresses.map(
+            (address) => `http://${address}:${String(this.options.port)}`,
+          )
+        : [],
+      encryptedUrls: addresses.map(
+        (address) => `https://${address}:${String(this.options.port)}`,
       ),
+      serverKey: this.options.identity.serverKey,
       listenerError: enabled && errors.length > 0 ? errors.join("; ") : null,
     };
   }
 
   attach(target: Server): void {
     this.target = target;
+    if (!isLoopbackHostname(this.options.bindHost)) {
+      this.targetTls = this.acceptTls(target);
+    }
     this.reconcile();
     this.refreshPrimary();
     this.timer = setInterval(() => {
@@ -160,9 +178,23 @@ export class LocalNetworkAccess {
     this.timer.unref();
   }
 
+  private acceptTls(server: Server): TlsListener {
+    return acceptTlsOnHttpServer({
+      server,
+      identity: this.options.identity,
+      isPlainHttpAllowed: () => this.options.isPlainHttpAllowed(),
+    });
+  }
+
   reconcile(): void {
     const target = this.target;
     if (target === null) return;
+    if (!this.options.isPlainHttpAllowed()) {
+      this.targetTls?.dropPlainConnections();
+      for (const listener of this.listeners.values()) {
+        listener.tls.dropPlainConnections();
+      }
+    }
     const wanted = new Set(
       this.options.isEnabled() && isLoopbackHostname(this.options.bindHost)
         ? this.detect()
@@ -185,11 +217,16 @@ export class LocalNetworkAccess {
 
   private listen(target: Server, address: string): void {
     const server = createServer();
-    const listener: LocalNetworkListener = { server, sockets: new Set() };
+    const sockets = new Set<Socket>();
     server.on("connection", (socket) => {
-      listener.sockets.add(socket);
-      socket.once("close", () => listener.sockets.delete(socket));
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
     });
+    const listener: LocalNetworkListener = {
+      server,
+      sockets,
+      tls: this.acceptTls(server),
+    };
     server.on("request", (request, response) => {
       target.emit("request", request, response);
     });
@@ -217,13 +254,19 @@ export class LocalNetworkAccess {
     });
   }
 
-  stop(): void {
+  stopListeners(): void {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     this.target = null;
     for (const listener of this.listeners.values()) closeListener(listener);
     this.listeners.clear();
     this.failures.clear();
+  }
+
+  stop(): void {
+    this.stopListeners();
+    this.targetTls?.close();
+    this.targetTls = null;
   }
 }
 
@@ -239,6 +282,8 @@ export function localNetworkState(): LocalNetworkState {
       bindHost: "127.0.0.1",
       addresses: [],
       urls: [],
+      encryptedUrls: [],
+      serverKey: null,
       listenerError: null,
     }
   );

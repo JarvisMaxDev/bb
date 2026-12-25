@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  appSettingsFromOlderServerSchema,
+  defaultAppSettings,
   managedBranchPrefixSchema,
   MANAGED_BRANCH_PREFIX_MAX_LENGTH,
 } from "../src/app-settings.js";
@@ -28,5 +30,18 @@ describe("managedBranchPrefixSchema", () => {
     ]) {
       expect(managedBranchPrefixSchema.safeParse(prefix).success).toBe(false);
     }
+  });
+});
+
+describe("appSettingsFromOlderServerSchema", () => {
+  it("reads settings from a server that does not know encryption yet", () => {
+    const { localNetworkPlainHttpEnabled: _unknown, ...older } =
+      defaultAppSettings;
+    expect(
+      appSettingsFromOlderServerSchema.parse({ ...older, removedSetting: 1 }),
+    ).toEqual(older);
+    expect(appSettingsFromOlderServerSchema.parse(defaultAppSettings)).toEqual(
+      defaultAppSettings,
+    );
   });
 });

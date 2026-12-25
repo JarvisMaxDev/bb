@@ -1,4 +1,4 @@
-import { stat, writeFile } from "node:fs/promises";
+import { readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { makeTempDir } from "@bb/test-helpers";
 import { describe, expect, it } from "vitest";
@@ -44,6 +44,7 @@ describe("secret file", () => {
     );
 
     expect(new Set(results).size).toBe(1);
+    expect(await readdir(dataDir)).toEqual(["secret"]);
   });
 
   it("throws when an existing secret file is empty", async () => {

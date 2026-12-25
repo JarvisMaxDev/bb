@@ -80,7 +80,13 @@ const SYSTEM_CONFIG = systemConfigResponseSchema.parse({
   serverAccess: {
     effectiveUrl: "https://demo.invalid",
     urlSource: "setting",
-    localNetwork: { bindHost: "127.0.0.1", addresses: [], listenerError: null },
+    localNetwork: {
+      bindHost: "127.0.0.1",
+      addresses: [],
+      encryptedUrls: [],
+      serverKey: null,
+      listenerError: null,
+    },
     providers: [
       {
         id: "direct",

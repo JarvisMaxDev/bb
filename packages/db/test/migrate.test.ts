@@ -1969,6 +1969,7 @@ describe("migrate", () => {
         machineServerUrl: null,
         serverAccessOrder: [],
         localNetworkEnabled: false,
+        localNetworkPlainHttpEnabled: true,
         machineGitCredentialsEnabled: true,
         streamerMode: false,
         allowFastServiceTier: true,

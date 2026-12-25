@@ -180,6 +180,15 @@ export function isLocalNetworkOn(deps: Pick<Dependencies, "db">): boolean {
   );
 }
 
+export function isLocalNetworkPlainHttpAllowed(
+  deps: Pick<Dependencies, "db">,
+): boolean {
+  return (
+    !serverRoutesEnabled(deps) ||
+    getAppSettings(deps.db).localNetworkPlainHttpEnabled
+  );
+}
+
 async function providerAvailability(
   deps: Pick<Dependencies, "db">,
   entry: ServerAccessProviderEntry,
@@ -198,8 +207,7 @@ async function providerAvailability(
         answered: true,
       };
     }
-    const first = state.urls[0];
-    if (first === undefined) {
+    if (state.encryptedUrls.length === 0) {
       return {
         availability: {
           status: "unavailable",
@@ -211,8 +219,20 @@ async function providerAvailability(
         answered: true,
       };
     }
+    const [serverUrl] = state.urls;
+    if (serverUrl === undefined) {
+      return {
+        availability: {
+          status: "unavailable",
+          message:
+            "Only encrypted connections are accepted, and other machines and phones can't use them yet. Turn on Allow unencrypted HTTP on this route (or run `bb settings general localNetworkPlainHttpEnabled true`) to let them connect",
+        },
+        urls: [],
+        answered: true,
+      };
+    }
     return {
-      availability: { status: "available", serverUrl: first },
+      availability: { status: "available", serverUrl },
       urls: state.urls,
       answered: true,
     };
@@ -321,6 +341,8 @@ export async function serverAccessOverview(
       localNetwork: {
         bindHost: local.bindHost,
         addresses: local.addresses,
+        encryptedUrls: local.encryptedUrls,
+        serverKey: local.serverKey,
         listenerError: local.listenerError,
       },
     },

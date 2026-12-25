@@ -46,7 +46,7 @@ import {
 } from "@bb/connect-client";
 import {
   appCommandIdSchema,
-  appSettingsSchema,
+  appSettingsFromOlderServerSchema,
   type AppCommandId,
   type AppKeybindings,
 } from "@bb/domain";
@@ -2548,7 +2548,7 @@ const quitController = createDesktopQuitController({
         `Could not read general settings: ${configResponse.status}`,
       );
     const { generalSettings } = z
-      .object({ generalSettings: appSettingsSchema.strip() })
+      .object({ generalSettings: appSettingsFromOlderServerSchema })
       .parse(await configResponse.json());
     const response = await fetch(
       new URL("/api/v1/settings/general", runtime.serverUrl),
