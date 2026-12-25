@@ -22,9 +22,16 @@ import {
   LOCAL_ACCESS_TOKEN_FILE_NAME,
   localAccessTokenFromSecret,
 } from "@bb/config/local-access-token";
+import { normalizePairingCode } from "@bb/config/pairing-proof";
 import { readOrCreateSecretFile } from "@bb/secret-storage";
 import { z } from "zod";
 import { verifyDpopProof, type DpopFailure } from "./dpop.js";
+import {
+  createPairingProofSecret,
+  createPairingProver,
+  type PairingProofResult,
+  type PairingProofSecret,
+} from "./pairing-proofs.js";
 
 export const ACCESS_TOKEN_PREFIX = "bbs_";
 export const DEVICE_ACCESS_TOKEN_PREFIX = "bbt_";
@@ -110,6 +117,10 @@ export interface AccessService {
   isTunnelMarker(value: string): boolean;
   isLocalToken(value: string): boolean;
   createPairing(args: { userId: string }): AccessPairing;
+  provePairing(args: {
+    address: string;
+    clientNonce: string;
+  }): Promise<PairingProofResult>;
   redeemPairing(args: RedeemPairingArgs): RedeemPairingResult;
   credentialForToken(token: string): AccessCredential | null;
   checkDeviceToken(token: string, proof: DpopRequest): DeviceTokenCheck;
@@ -141,6 +152,7 @@ export interface AccessService {
 interface CreateAccessServiceArgs {
   db: DbConnection;
   localToken: string;
+  serverKey: string;
   signingKey: string;
   now?: () => number;
 }
@@ -197,16 +209,6 @@ function randomPairingCodeGroup(): string {
   return group;
 }
 
-export function normalizePairingCode(raw: string): string {
-  const compact = raw
-    .toUpperCase()
-    .replace(/[\s-]/gu, "")
-    .replace(/O/gu, "0")
-    .replace(/[IL]/gu, "1");
-  if (compact.length !== PAIRING_CODE_GROUP_LENGTH * 2) return compact;
-  return `${compact.slice(0, PAIRING_CODE_GROUP_LENGTH)}-${compact.slice(PAIRING_CODE_GROUP_LENGTH)}`;
-}
-
 function newOpaqueToken(): string {
   return `${ACCESS_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
 }
@@ -217,7 +219,15 @@ export function createAccessService(
   const now = args.now ?? Date.now;
   const startedAtSeconds = Math.floor(now() / 1000);
   const tunnelMarker = randomBytes(32).toString("base64url");
-  const pendingCodes = new Map<string, { expiresAt: number; userId: string }>();
+  const pendingCodes = new Map<
+    string,
+    { expiresAt: number; userId: string; proof: PairingProofSecret }
+  >();
+  const provePairing = createPairingProver({
+    serverKey: args.serverKey,
+    decoyLifetimeMs: PAIRING_CODE_TTL_MS,
+    now,
+  });
   const failures: number[] = [];
   const credentialsByHash = new Map<string, AccessCredential>();
   const sockets = new Map<string, Set<SocketCloser>>();
@@ -429,8 +439,20 @@ export function createAccessService(
         code = `${randomPairingCodeGroup()}-${randomPairingCodeGroup()}`;
       } while (pendingCodes.has(code));
       const expiresAt = at + PAIRING_CODE_TTL_MS;
-      pendingCodes.set(code, { expiresAt, userId });
+      pendingCodes.set(code, {
+        expiresAt,
+        userId,
+        proof: createPairingProofSecret(code, expiresAt),
+      });
       return { code, expiresAt };
+    },
+
+    provePairing(request) {
+      prunePendingCodes(now());
+      return provePairing({
+        ...request,
+        secrets: [...pendingCodes.values()].map(({ proof }) => proof),
+      });
     },
 
     redeemPairing(redeem) {

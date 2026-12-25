@@ -18,7 +18,3 @@ export function pairingCodeFromHash(hash: string): string | null {
   const code = new URLSearchParams(hash.replace(/^#/u, "")).get("code");
   return code === null ? null : formatPairingCodeInput(code);
 }
-
-export function pairingLink(origin: string, code: string): string {
-  return `${origin}/pair#code=${encodeURIComponent(code)}`;
-}

@@ -376,6 +376,7 @@ const AUTHENTICATED_PATH_PATTERN = /^\/(?:api|ws)(?:\/|$)/iu;
 const PLUGIN_WIRE_PATH_PATTERN = /^\/api\/v1\/plugins\/[^/]+\/http(?:\/|$)/u;
 const PUBLIC_API_REQUESTS = new Set([
   "GET /api/v1/access/session",
+  "POST /api/v1/access/pairings/proof",
   "POST /api/v1/access/pairings/redeem",
   "POST /api/v1/access/token",
 ]);

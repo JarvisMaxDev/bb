@@ -14,6 +14,7 @@ function service(now: () => number) {
     access: createAccessService({
       db,
       localToken: "bbl_test",
+      serverKey: "test-server-key",
       signingKey: "test-signing-key",
       now,
     }),

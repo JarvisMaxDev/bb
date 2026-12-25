@@ -1,5 +1,11 @@
 import { hostname } from "node:os";
-import { BbHttpError, type AccessCredential } from "@bb/sdk";
+import { isLoopbackHostname } from "@bb/config/loopback";
+import {
+  formatPairingLink,
+  pairingLinkTarget,
+  type PairingLinkTarget,
+} from "@bb/config/server-key-pin";
+import { BbHttpError, type AccessCredential, type BbSdk } from "@bb/sdk";
 import { createNodeDpopSigner, generateDpopPrivateJwk } from "@bb/sdk/node";
 import { ACCESS_SIGN_IN_THIS_DEVICE_FIRST_ERROR_CODE } from "@bb/server-contract";
 import { Command } from "commander";
@@ -34,8 +40,24 @@ function formatTime(ms: number): string {
   return new Date(ms).toLocaleString();
 }
 
-function pairingLink(origin: string, code: string): string {
-  return `${new URL(origin).origin}/pair#code=${code}`;
+function isTrustedConnection(serverUrl: string): boolean {
+  const { hostname, protocol } = new URL(serverUrl);
+  return protocol === "https:" || isLoopbackHostname(hostname);
+}
+
+async function pairingLinkTargetFor(
+  sdk: BbSdk,
+  serverUrl: string,
+  opts: PairOptions,
+): Promise<PairingLinkTarget | null> {
+  const origin = opts.url ?? (opts.open ? serverUrl : undefined);
+  const { generalSettings, serverAccess } = await sdk.system.config();
+  return pairingLinkTarget({
+    connectionTrusted: isTrustedConnection(serverUrl),
+    localNetwork: serverAccess.localNetwork,
+    origin: origin === undefined ? null : new URL(origin).origin,
+    plainHttpEnabled: generalSettings.localNetworkPlainHttpEnabled,
+  });
 }
 
 async function signInWithPairingCode(
@@ -88,7 +110,7 @@ export function registerAccessCommands(
     )
     .option(
       "--url <origin>",
-      "Also print a sign-in link for this address (for example https://box.tail1234.ts.net)",
+      "Print the sign-in link for this address (for example https://box.tail1234.ts.net) instead of the local network one",
     )
     .option(
       "--open",
@@ -97,13 +119,13 @@ export function registerAccessCommands(
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (opts: PairOptions) => {
-        const pairing =
-          await createCliBbSdk(getUrl()).experimental_access.createPairing();
-        const linkOrigin = opts.url ?? (opts.open ? getUrl() : undefined);
+        const sdk = createCliBbSdk(getUrl());
+        const pairing = await sdk.experimental_access.createPairing();
+        const target = await pairingLinkTargetFor(sdk, getUrl(), opts);
         const link =
-          linkOrigin === undefined
+          target === null
             ? null
-            : pairingLink(linkOrigin, pairing.code);
+            : formatPairingLink({ ...target, code: pairing.code });
         if (opts.open && link !== null) openUrlInBrowser(link);
         if (outputJson(opts, { ...pairing, link })) return;
         console.log(`Pairing code: ${pairing.code}`);
@@ -112,6 +134,11 @@ export function registerAccessCommands(
           "Open bb on the other device and enter this code, or run `bb access login --code <code>` there.",
         );
         if (link !== null) console.log(`Sign-in link: ${link}`);
+        if (target !== null && target.serverKey !== null) {
+          console.log(
+            'For an encrypted connection from another computer\'s CLI, run `bb access login "<sign-in link>"` there.',
+          );
+        }
       }),
     );
 

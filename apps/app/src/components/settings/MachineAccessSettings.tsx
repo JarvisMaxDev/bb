@@ -1,11 +1,15 @@
 import type { ServerAccessStatus } from "@bb/server-contract";
 import { MANUAL_SERVER_ACCESS_PROVIDER_ID, type AppSettings } from "@bb/domain";
-import { isLocalOnlyUrl } from "@/lib/loopback-hostname";
+import {
+  isLocalOnlyUrl,
+  isTrustedPageConnection,
+} from "@/lib/loopback-hostname";
 import { Fragment, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button, buttonVariants } from "@bb/shared-ui/button";
 import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
+import { Switch } from "@bb/shared-ui/switch";
 import { Input } from "@bb/shared-ui/input";
 import { COARSE_POINTER_INPUT_HEIGHT_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
@@ -57,13 +61,17 @@ export interface MachineAccessState {
   value: string;
   editDraft: (next: string) => void;
   commitUrl: () => Promise<boolean>;
+  plainHttpEnabled: boolean;
   setLocalNetworkEnabled: (enabled: boolean) => void;
+  setPlainHttpEnabled: (enabled: boolean) => void;
   removeManualAddress: () => void;
   reorderRoute: (activeId: string, overId: string) => void;
 }
 
 const LOCAL_NETWORK_TRUST_WARNING =
-  "Devices on this network sign in, but the traffic isn't encrypted. Only add it on a network you trust.";
+  "Not encrypted for browsers, phones and other machines: anyone on this network can read that traffic. Only add it on a network you trust.";
+const LOCAL_NETWORK_ENCRYPTED_ONLY_NOTE =
+  "Only encrypted connections are accepted. Phones and other machines can't use this route yet, and browsers show a certificate warning.";
 
 function machineAccessRoutes(
   access: ServerAccessStatus | undefined,
@@ -105,6 +113,11 @@ function useMachineAccess(): MachineAccessState {
     editDraft: (next: string) => {
       setDraft(next);
       setError(null);
+    },
+    plainHttpEnabled: settings?.localNetworkPlainHttpEnabled ?? true,
+    setPlainHttpEnabled: (enabled) => {
+      if (!settings) return;
+      update.mutate({ localNetworkPlainHttpEnabled: enabled });
     },
     setLocalNetworkEnabled: (enabled) => {
       if (!settings) return;
@@ -428,7 +441,11 @@ function RouteRow({
   const { disabled } = machineAccess;
   const manual = provider.id === MANUAL_SERVER_ACCESS_PROVIDER_ID;
   const localNetwork = provider.routeKind === "local-network";
-  const broken = availability.status === "unavailable";
+  const encryptedUrls = machineAccess.access?.localNetwork.encryptedUrls ?? [];
+  const encryptedOnly =
+    localNetwork && !machineAccess.plainHttpEnabled && encryptedUrls.length > 0;
+  const broken = availability.status === "unavailable" && !encryptedOnly;
+  const urls = encryptedOnly ? encryptedUrls : provider.urls;
   const [editing, setEditing] = useState(
     manual && hasManualEdit(machineAccess),
   );
@@ -453,9 +470,8 @@ function RouteRow({
         <div className="flex min-h-8 min-w-0 items-center gap-2">
           <div className="min-w-0 flex-1">
             <p className="text-sm text-foreground">{provider.displayName}</p>
-            {availability.status !== "unavailable" &&
-            provider.urls.length > 0 ? (
-              <RouteAddresses urls={provider.urls} />
+            {!broken && urls.length > 0 ? (
+              <RouteAddresses urls={urls} />
             ) : (
               <p
                 className={cn(
@@ -523,9 +539,7 @@ function RouteRow({
           )}
         </div>
         {localNetwork && !broken && (
-          <p className="text-xs text-warning-text">
-            {LOCAL_NETWORK_TRUST_WARNING}
-          </p>
+          <LocalNetworkEncryption machineAccess={machineAccess} />
         )}
         {manual && editing && (
           <div className="pb-1">
@@ -537,6 +551,52 @@ function RouteRow({
         )}
       </div>
     </SettingsRow>
+  );
+}
+
+function LocalNetworkEncryption({
+  machineAccess,
+}: {
+  machineAccess: MachineAccessState;
+}) {
+  const { disabled, plainHttpEnabled, saving } = machineAccess;
+  const serverKey = machineAccess.access?.localNetwork.serverKey ?? null;
+  return (
+    <div className="space-y-1.5 text-xs">
+      <p
+        className={
+          plainHttpEnabled ? "text-warning-text" : "text-subtle-foreground"
+        }
+      >
+        {plainHttpEnabled
+          ? LOCAL_NETWORK_TRUST_WARNING
+          : LOCAL_NETWORK_ENCRYPTED_ONLY_NOTE}
+      </p>
+      <label className="flex min-h-8 items-center justify-between gap-3">
+        <span className="text-foreground">Allow unencrypted HTTP</span>
+        <Switch
+          checked={plainHttpEnabled}
+          disabled={disabled || saving}
+          aria-label="Allow unencrypted HTTP"
+          onCheckedChange={machineAccess.setPlainHttpEnabled}
+        />
+      </label>
+      {serverKey !== null &&
+        isTrustedPageConnection(
+          window.location.origin,
+          machineAccess.access?.localNetwork.encryptedUrls ?? [],
+        ) && (
+          <div className="flex min-w-0 items-center gap-1 text-subtle-foreground">
+            <span className="shrink-0">Server key</span>
+            <code className="truncate">{serverKey}</code>
+            <CopyButton
+              text={serverKey}
+              label="Copy server key"
+              className="shrink-0"
+            />
+          </div>
+        )}
+    </div>
   );
 }
 
@@ -682,7 +742,9 @@ export function MobileServerAccessContent({
 }) {
   const title = "Connect your phone";
   const readyRoutes = machineAccess.routes.filter(
-    (route) => route.provider.availability.status === "available",
+    ({ provider }) =>
+      provider.availability.status === "available" &&
+      (provider.routeKind !== "local-network" || provider.urls.length > 0),
   );
   return (
     <section aria-label={title} className="space-y-3">

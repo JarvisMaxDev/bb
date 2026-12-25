@@ -1,4 +1,9 @@
-import { accessCredentialKindSchema } from "@bb/domain";
+import {
+  accessCredentialKindSchema,
+  pairingProofSchema,
+  pairingProofValueSchema,
+  type PairingProof,
+} from "@bb/domain";
 import { z } from "zod";
 
 export const APP_SHELL_ACCESS_ELEMENT_ID = "bb-access";
@@ -41,6 +46,13 @@ export const accessPairingSchema = z
   })
   .strict();
 export type AccessPairing = z.infer<typeof accessPairingSchema>;
+
+export const provePairingRequestSchema = z
+  .object({ clientNonce: pairingProofValueSchema })
+  .strict();
+export type ProvePairingRequest = z.infer<typeof provePairingRequestSchema>;
+
+export { pairingProofSchema, type PairingProof };
 
 export const accessCredentialSchema = z
   .object({

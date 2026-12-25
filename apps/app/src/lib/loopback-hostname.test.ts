@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { isLocalOnlyUrl, isLoopbackHostname } from "./loopback-hostname";
+import {
+  isLocalOnlyUrl,
+  isTrustedPageConnection,
+  isLoopbackHostname,
+} from "./loopback-hostname";
 
 describe("isLoopbackHostname", () => {
   it.each([
@@ -46,5 +50,22 @@ describe("isLocalOnlyUrl", () => {
     "not a url",
   ])("does not treat %s as local-only", (url) => {
     expect(isLocalOnlyUrl(url)).toBe(false);
+  });
+});
+
+describe("isTrustedPageConnection", () => {
+  it.each([
+    ["http://localhost:38886", true],
+    ["http://127.0.0.1:38886", true],
+    ["https://bb.example.com", true],
+    ["https://localhost:38886", true],
+    ["https://192.168.1.10:38886", false],
+    ["https://10.0.0.7:38886", false],
+    ["https://mac.local:38886", false],
+    ["http://192.168.1.10:38886", false],
+  ])("judges %s as %s", (origin, trusted) => {
+    expect(
+      isTrustedPageConnection(origin, ["https://192.168.1.10:38886"]),
+    ).toBe(trusted);
   });
 });

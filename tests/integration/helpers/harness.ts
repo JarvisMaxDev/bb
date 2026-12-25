@@ -38,6 +38,7 @@ import {
   readOrCreateAccessSigningKey,
   readOrCreateLocalAccessToken,
 } from "../../../apps/server/src/services/access/access-service.js";
+import { readOrCreateServerIdentity } from "../../../apps/server/src/services/server-routes/server-key.js";
 import { createAiServiceRegistry } from "../../../apps/server/src/services/ai/ai-service-registry.js";
 import { PendingInteractionLifecycle } from "../../../apps/server/src/services/interactions/pending-interactions.js";
 import { createMachineAuthService } from "../../../apps/server/src/services/machine-auth.js";
@@ -350,6 +351,7 @@ async function startIntegrationServer(
     access: createAccessService({
       db,
       localToken: await readOrCreateLocalAccessToken(serverDataDir),
+      serverKey: (await readOrCreateServerIdentity(serverDataDir)).serverKey,
       signingKey: await readOrCreateAccessSigningKey(serverDataDir),
     }),
     appUpdate,

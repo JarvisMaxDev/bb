@@ -63,6 +63,11 @@
       "types": "./src/self-signed-certificate.ts",
       "default": "./src/self-signed-certificate.ts"
     },
+    "./pairing-proof": {
+      "source": "./src/pairing-proof.ts",
+      "types": "./src/pairing-proof.ts",
+      "default": "./src/pairing-proof.ts"
+    },
     "./pinned-tls": {
       "source": "./src/pinned-tls.ts",
       "types": "./src/pinned-tls.ts",

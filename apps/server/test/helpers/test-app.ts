@@ -382,6 +382,7 @@ export async function createTestAppHarness(
     access: createAccessService({
       db,
       localToken: await readOrCreateLocalAccessToken(dataDir),
+      serverKey: (await readOrCreateServerIdentity(dataDir)).serverKey,
       signingKey: await readOrCreateAccessSigningKey(dataDir),
     }),
     appUpdate,

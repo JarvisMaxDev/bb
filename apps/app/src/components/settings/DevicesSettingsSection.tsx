@@ -3,6 +3,11 @@ import type {
   AccessPairing,
   SetRequireSignInResponse,
 } from "@bb/sdk/browser";
+import {
+  formatPairingLink,
+  pairingLinkTarget,
+  type PairingLinkTarget,
+} from "@bb/config/server-key-pin";
 import { ACCESS_SIGN_IN_THIS_DEVICE_FIRST_ERROR_CODE } from "@bb/server-contract";
 import { Button } from "@bb/shared-ui/button";
 import { Icon } from "@bb/shared-ui/icon";
@@ -11,7 +16,6 @@ import { Switch } from "@bb/shared-ui/switch";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { pairingLink } from "@/components/access/pairing-code";
 import { redeemPairingCode } from "@/components/access/redeem-pairing";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
@@ -21,6 +25,10 @@ import {
   SettingsWithControl,
 } from "@bb/shared-ui/settings-section";
 import { getHttpErrorMessage, asHttpError } from "@/lib/http-error";
+import {
+  isLoopbackUrl,
+  isTrustedPageConnection,
+} from "@/lib/loopback-hostname";
 import { formatRelativeTime } from "@/lib/relative-time";
 import {
   accessCredentialsQueryKey,
@@ -102,21 +110,22 @@ function formatRemaining(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function isLoopbackOrigin(origin: string): boolean {
-  const { hostname } = new URL(origin);
-  return (
-    hostname === "localhost" ||
-    hostname === "[::1]" ||
-    /^127(?:\.\d{1,3}){3}$/u.test(hostname)
+function usePairingLinkTarget(): PairingLinkTarget | null {
+  const config = useSystemConfig().data;
+  const pageOrigin = window.location.origin;
+  const origin = [pageOrigin, config?.serverUrl].find(
+    (url) => url !== undefined && !isLoopbackUrl(url),
   );
-}
-
-function usePairingLinkOrigin(): string | null {
-  const serverUrl = useSystemConfig().data?.serverUrl ?? null;
-  if (!isLoopbackOrigin(window.location.origin)) return window.location.origin;
-  return serverUrl !== null && !isLoopbackOrigin(serverUrl)
-    ? new URL(serverUrl).origin
-    : null;
+  if (config === undefined) return null;
+  return pairingLinkTarget({
+    connectionTrusted: isTrustedPageConnection(
+      pageOrigin,
+      config.serverAccess.localNetwork.encryptedUrls,
+    ),
+    localNetwork: config.serverAccess.localNetwork,
+    origin: origin === undefined ? null : new URL(origin).origin,
+    plainHttpEnabled: config.generalSettings.localNetworkPlainHttpEnabled,
+  });
 }
 
 function PairingPanel({
@@ -131,9 +140,11 @@ function PairingPanel({
   const now = useNow(1000);
   const remainingMs = pairing.expiresAt - now;
   const expired = remainingMs <= 0;
-  const linkOrigin = usePairingLinkOrigin();
+  const target = usePairingLinkTarget();
   const link =
-    linkOrigin === null ? null : pairingLink(linkOrigin, pairing.code);
+    target === null
+      ? null
+      : formatPairingLink({ ...target, code: pairing.code });
   return (
     <div className="@container/device-pairing min-w-0">
       <div className="flex flex-col gap-3 rounded-md border border-border bg-surface-recessed/50 px-3 py-3 @min-[32rem]/device-pairing:flex-row @min-[32rem]/device-pairing:items-start">
@@ -192,6 +203,20 @@ function PairingPanel({
               </span>
             )}
           </div>
+          {!expired && link !== null && target?.serverKey != null && (
+            <div className="flex items-center gap-1 text-xs text-subtle-foreground">
+              <span>
+                For an encrypted connection, copy the sign-in link and run{" "}
+                <code>bb access login &quot;&lt;link&gt;&quot;</code> on the
+                other computer.
+              </span>
+              <CopyButton
+                text={link}
+                label="Copy sign-in link"
+                className="shrink-0"
+              />
+            </div>
+          )}
           <p className="text-xs text-subtle-foreground/75">
             This code works once. Revoke a device below to sign it out.
           </p>

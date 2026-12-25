@@ -1,3 +1,5 @@
+import { serverAddress } from "@bb/config/server-key-pin";
+
 const DECIMAL_OCTET_PATTERN = /^\d+$/u;
 
 function normalizeHostname(hostname: string): string {
@@ -54,4 +56,21 @@ export function isLocalOnlyUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function isLoopbackUrl(url: string): boolean {
+  return URL.canParse(url) && isLoopbackHostname(new URL(url).hostname);
+}
+
+export function isTrustedPageConnection(
+  origin: string,
+  encryptedUrls: readonly string[],
+): boolean {
+  if (isLoopbackUrl(origin)) return true;
+  return (
+    new URL(origin).protocol === "https:" &&
+    !encryptedUrls.some(
+      (url) => serverAddress(url).port === serverAddress(origin).port,
+    )
+  );
 }

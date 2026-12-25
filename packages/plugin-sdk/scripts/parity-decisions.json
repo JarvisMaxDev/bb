@@ -777,6 +777,7 @@
       "method bb.sdk.experimental_access.createPairing",
       "method bb.sdk.experimental_access.listCredentials",
       "method bb.sdk.experimental_access.pairDevice",
+      "method bb.sdk.experimental_access.provePairing",
       "method bb.sdk.experimental_access.redeemPairing",
       "method bb.sdk.experimental_access.revokeCredential",
       "method bb.sdk.experimental_access.session",

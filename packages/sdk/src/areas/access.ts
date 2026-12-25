@@ -3,6 +3,7 @@ import {
   accessPairingSchema,
   accessSessionResponseSchema,
   accessSignOutResponseSchema,
+  pairingProofSchema,
   redeemAccessPairingResponseSchema,
   revokeAccessCredentialResponseSchema,
   setRequireSignInResponseSchema,
@@ -10,6 +11,8 @@ import {
   type AccessPairing,
   type AccessSessionResponse,
   type AccessSignOutResponse,
+  type PairingProof,
+  type ProvePairingRequest,
   type RedeemAccessPairingRequest,
   type RedeemAccessPairingResponse,
   type RevokeAccessCredentialResponse,
@@ -24,6 +27,8 @@ export type {
   AccessPairing,
   AccessSessionResponse,
   AccessSignOutResponse,
+  PairingProof,
+  ProvePairingRequest,
   RedeemAccessPairingRequest,
   RedeemAccessPairingResponse,
   RevokeAccessCredentialResponse,
@@ -48,6 +53,7 @@ export type PairedDevice = Extract<
 export interface ExperimentalAccessArea {
   session(args?: AccessReadArgs): Promise<AccessSessionResponse>;
   createPairing(): Promise<AccessPairing>;
+  provePairing(args: ProvePairingRequest): Promise<PairingProof>;
   redeemPairing(
     args: RedeemAccessPairingRequest,
   ): Promise<RedeemAccessPairingResponse>;
@@ -78,6 +84,13 @@ export function createAccessArea(
     async createPairing() {
       return accessPairingSchema.parse(
         await transport.readJson(access().pairings.$post()),
+      );
+    },
+    async provePairing(input) {
+      return pairingProofSchema.parse(
+        await transport.readJson(
+          access().pairings.proof.$post({ json: input }),
+        ),
       );
     },
     async redeemPairing(input) {

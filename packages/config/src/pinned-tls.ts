@@ -2,34 +2,17 @@ import { Agent as HttpsAgent, type AgentOptions } from "node:https";
 import { isIP } from "node:net";
 import { connect, type TLSSocket } from "node:tls";
 import { serverKeyPin } from "./self-signed-certificate.js";
+import type { ServerAddress } from "./server-key-pin.js";
 
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 
-export interface TlsAddress {
-  hostname: string;
-  port: number;
-}
-
-export function tlsAddress(url: string | URL): TlsAddress {
-  const { hostname, port, protocol } = new URL(url);
-  return {
-    hostname,
-    port:
-      port !== ""
-        ? Number(port)
-        : protocol === "http:" || protocol === "ws:"
-          ? 80
-          : 443,
-  };
-}
-
 export class ServerKeyMismatchError extends Error {
-  readonly address: TlsAddress;
+  readonly address: ServerAddress;
   readonly expectedKey: string;
   readonly presentedKey: string;
 
   constructor(args: {
-    address: TlsAddress;
+    address: ServerAddress;
     expectedKey: string;
     presentedKey: string;
   }) {
@@ -50,7 +33,7 @@ export interface ServerKeyConnection {
 }
 
 export function connectReadingServerKey(
-  address: TlsAddress,
+  address: ServerAddress,
 ): Promise<ServerKeyConnection> {
   const host = address.hostname.replace(/^\[(.*)\]$/u, "$1");
   return new Promise((resolve, reject) => {
@@ -93,7 +76,7 @@ export function connectReadingServerKey(
 }
 
 export async function connectToServerKey(
-  address: TlsAddress,
+  address: ServerAddress,
   expectedKey: string,
 ): Promise<TLSSocket> {
   const { serverKey, socket } = await connectReadingServerKey(address);
@@ -110,7 +93,7 @@ export async function connectToServerKey(
 type ConnectCallback = (error: Error | null, socket: TLSSocket | null) => void;
 
 export function connectWithServerKey(
-  address: TlsAddress,
+  address: ServerAddress,
   expectedKey: string,
   callback: ConnectCallback,
 ): void {

@@ -11,7 +11,6 @@ import {
   connectToServerKey,
   createPinnedHttpsAgent,
   ServerKeyMismatchError,
-  tlsAddress,
 } from "../src/pinned-tls.js";
 import {
   createSelfSignedCertificate,
@@ -147,14 +146,5 @@ describe("pinned TLS connections", () => {
     connection.socket.destroy();
     expect(connection.serverKey).toBe(serverKeyPin(privateKey));
     expect(connection.certificateTrusted).toBe(false);
-  });
-
-  it.each([
-    ["http://192.168.1.5:38886/x", "192.168.1.5", 38886],
-    ["http://box.example", "box.example", 80],
-    ["wss://box.example/ws", "box.example", 443],
-    ["https://[::1]:9/", "[::1]", 9],
-  ])("reads the address of %s", (url, hostname, port) => {
-    expect(tlsAddress(url)).toEqual({ hostname, port });
   });
 });

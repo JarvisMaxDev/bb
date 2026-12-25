@@ -15,6 +15,24 @@ export function parseServerKeyPin(value: string): string | null {
   return bytes.length === PIN_BYTES && btoa(bytes) === pin ? pin : null;
 }
 
+export interface ServerAddress {
+  hostname: string;
+  port: number;
+}
+
+export function serverAddress(url: string): ServerAddress {
+  const { hostname, port, protocol } = new URL(url);
+  return {
+    hostname,
+    port:
+      port !== ""
+        ? Number(port)
+        : protocol === "http:" || protocol === "ws:"
+          ? 80
+          : 443,
+  };
+}
+
 function linkServerKey(serverKey: string): string {
   return serverKey
     .replace(/\+/gu, "-")
@@ -65,4 +83,37 @@ export function parsePairingLink(value: string): ParsePairingLinkResult {
   return serverKey === null
     ? { ok: false, problem: "invalid-server-key" }
     : { ok: true, link: { origin: url.origin, code, serverKey } };
+}
+
+export interface PairingLinkTarget {
+  origin: string;
+  serverKey: string | null;
+}
+
+export function pairingLinkTarget(args: {
+  connectionTrusted: boolean;
+  localNetwork: { encryptedUrls: readonly string[]; serverKey: string | null };
+  origin: string | null;
+  plainHttpEnabled: boolean;
+}): PairingLinkTarget | null {
+  const { encryptedUrls, serverKey } = args.localNetwork;
+  const wanted = args.origin === null ? null : serverAddress(args.origin);
+  const encryptedUrl = encryptedUrls.find((url) => {
+    const { hostname, port } = serverAddress(url);
+    return (
+      wanted === null || (hostname === wanted.hostname && port === wanted.port)
+    );
+  });
+  if (encryptedUrl === undefined) {
+    return args.origin === null
+      ? null
+      : { origin: args.origin, serverKey: null };
+  }
+  const { hostname, port } = serverAddress(encryptedUrl);
+  return {
+    origin: args.plainHttpEnabled
+      ? (args.origin ?? new URL(`http://${hostname}:${String(port)}`).origin)
+      : new URL(encryptedUrl).origin,
+    serverKey: args.connectionTrusted ? serverKey : null,
+  };
 }

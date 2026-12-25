@@ -26,10 +26,20 @@ function withProvider(
   };
 }
 
-const LAN_ON = withProvider(CONNECT_PAIRED, "local-network", {
-  availability: { status: "available", serverUrl: "http://192.168.1.5:38886" },
-  urls: ["http://192.168.1.5:38886", "http://10.0.0.12:38886"],
-});
+const LAN_ON: ServerAccessStatus = {
+  ...withProvider(CONNECT_PAIRED, "local-network", {
+    availability: {
+      status: "available",
+      serverUrl: "http://192.168.1.5:38886",
+    },
+    urls: ["http://192.168.1.5:38886", "http://10.0.0.12:38886"],
+  }),
+  localNetwork: {
+    ...CONNECT_PAIRED.localNetwork,
+    encryptedUrls: ["https://192.168.1.5:38886", "https://10.0.0.12:38886"],
+    serverKey: "q2ZPp1mQy0rVYx3bT9n4wKc8uLh6sDjE5aFgR7tNvX0=",
+  },
+};
 const LAN_NO_ADDRESS = withProvider(CONNECT_UNPAIRED, "local-network", {
   availability: {
     status: "unavailable",
@@ -90,6 +100,16 @@ export function Section() {
       >
         <MachineAccessSettingsContent
           machineAccess={machineAccessState(LAN_ON)}
+        />
+      </StoryRow>
+      <StoryRow
+        label="local network, encrypted only"
+        hint="unencrypted HTTP is off, so the HTTPS addresses are listed"
+      >
+        <MachineAccessSettingsContent
+          machineAccess={machineAccessState(LAN_ON, {
+            plainHttpEnabled: false,
+          })}
         />
       </StoryRow>
       <StoryRow

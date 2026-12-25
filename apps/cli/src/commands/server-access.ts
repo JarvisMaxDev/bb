@@ -21,6 +21,20 @@ function providerStatus(provider: ServerAccessProvider): string {
     : provider.availability.message;
 }
 
+function printLocalNetworkEncryption(
+  { encryptedUrls, serverKey }: ServerAccessStatus["localNetwork"],
+  plainHttpEnabled: boolean,
+): void {
+  if (encryptedUrls.length === 0) return;
+  console.log(`Encrypted local network address: ${encryptedUrls.join(", ")}`);
+  if (serverKey !== null) console.log(`Server key: ${serverKey}`);
+  console.log(
+    plainHttpEnabled
+      ? "Unencrypted HTTP on the local network: on (browsers, phones and other machines use it; `bb settings general localNetworkPlainHttpEnabled false` turns it off)"
+      : "Unencrypted HTTP on the local network: off",
+  );
+}
+
 function printServerAccess(access: ServerAccessStatus): void {
   const rows = access.providers.map((provider, index) => [
     String(index + 1),
@@ -96,6 +110,10 @@ export function registerServerAccessCommands(
           return;
         console.log(`Server ID: ${config.serverId}`);
         printServerAccess(config.serverAccess);
+        printLocalNetworkEncryption(
+          config.serverAccess.localNetwork,
+          config.generalSettings.localNetworkPlainHttpEnabled,
+        );
       }),
     );
 

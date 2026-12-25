@@ -402,6 +402,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
   const access = createAccessService({
     db,
     localToken: await readOrCreateLocalAccessToken(runtimeConfig.dataDir),
+    serverKey: serverIdentity.serverKey,
     signingKey: await readOrCreateAccessSigningKey(runtimeConfig.dataDir),
   });
   const {

@@ -11,6 +11,7 @@ import {
   type SetRequireSignInResponse,
 } from "@bb/server-contract";
 import type { Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { serialize } from "hono/utils/cookie";
 import { ApiError } from "../errors.js";
 import {
@@ -156,6 +157,8 @@ function setAccessCookie(
   );
 }
 
+const PAIRING_PROOF_MAX_BODY_BYTES = 1_024;
+
 export const SERVER_ROUTES_EXPERIMENT_DISABLED_MESSAGE =
   'Require sign-in needs the "Multiple server routes and device sign-in" experiment. Turn it on in Settings → Experiments, or run bb settings experiment serverRoutes true, then try again.';
 
@@ -274,6 +277,32 @@ export function registerAccessRoutes(app: Hono, deps: AccessRouteDeps): void {
   put(routes.setRequireSignIn, (context, payload) => {
     context.header("cache-control", "no-store");
     return context.json(changeRequireSignIn(context, deps, payload.enabled));
+  });
+
+  app.use(
+    routes.provePairing.path,
+    bodyLimit({
+      maxSize: PAIRING_PROOF_MAX_BODY_BYTES,
+      onError: () => {
+        throw new ApiError(413, "invalid_request", "The request is too large.");
+      },
+    }),
+  );
+  post(routes.provePairing, async (context, payload) => {
+    context.header("cache-control", "no-store");
+    const result = await deps.access.provePairing({
+      address: getTrustedRemoteAddress(context) ?? "",
+      clientNonce: payload.clientNonce,
+    });
+    if (result.outcome === "rate-limited") {
+      throw new ApiError(
+        429,
+        "pairing_rate_limited",
+        "Too many devices are checking this bb. Wait a minute, then try again.",
+        { details: { retryAt: result.retryAt }, retryable: true },
+      );
+    }
+    return context.json(result.proof);
   });
 
   post(routes.redeemPairing, (context, payload) => {

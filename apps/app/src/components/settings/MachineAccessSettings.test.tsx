@@ -277,3 +277,42 @@ it("shows the phone only ready routes, and every plugin route's section", () => 
   ).toEqual(["Local networkhttp://10.0.0.5:1", "Relayhttps://r.example"]);
   expect(screen.getByText("relay-plugin pairing")).toBeTruthy();
 });
+
+it("shows the server key and lets the owner refuse unencrypted HTTP on the local network", () => {
+  setProviders([ready(LAN, "http://10.0.0.5:1"), RELAY, MANUAL]);
+  publish((config) => ({
+    ...config,
+    serverAccess: {
+      ...config.serverAccess,
+      localNetwork: {
+        ...config.serverAccess.localNetwork,
+        encryptedUrls: ["https://10.0.0.5:1"],
+        serverKey: "the-server-key",
+      },
+    },
+  }));
+  renderSettings();
+  const row = within(screen.getByRole("listitem", { name: "Local network" }));
+  expect(row.getByText(/^Not encrypted for browsers/)).toBeTruthy();
+  expect(row.getByText("the-server-key")).toBeTruthy();
+  fireEvent.click(row.getByRole("switch", { name: "Allow unencrypted HTTP" }));
+  expect(state.mutate).toHaveBeenLastCalledWith({
+    localNetworkPlainHttpEnabled: false,
+  });
+
+  setSettings({ localNetworkPlainHttpEnabled: false });
+  setProviders([
+    {
+      ...LAN,
+      availability: { status: "unavailable", message: "Only encrypted" },
+    },
+    RELAY,
+    MANUAL,
+  ]);
+  expect(row.getByText("https://10.0.0.5:1")).toBeTruthy();
+  expect(row.getByText(/^Only encrypted connections/)).toBeTruthy();
+  fireEvent.click(row.getByRole("switch", { name: "Allow unencrypted HTTP" }));
+  expect(state.mutate).toHaveBeenLastCalledWith({
+    localNetworkPlainHttpEnabled: true,
+  });
+});

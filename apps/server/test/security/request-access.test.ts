@@ -472,6 +472,7 @@ describe("header sanitising on a real listener", () => {
     const access = createAccessService({
       db: createTestDb(),
       localToken: "bbl_test",
+      serverKey: "test-server-key",
       signingKey: "test-signing-key",
     });
     const app = new Hono();

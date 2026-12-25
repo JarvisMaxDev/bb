@@ -39,6 +39,7 @@ describe("request context", () => {
       const access = createAccessService({
         db: createMigratedConnection(),
         localToken: "bbl_local",
+        serverKey: "test-server-key",
         signingKey: "test-signing-key",
       });
       const app = new Hono();

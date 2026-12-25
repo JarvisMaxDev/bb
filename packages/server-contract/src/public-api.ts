@@ -451,6 +451,7 @@ import type {
 } from "./api/server-sweeps.js";
 import {
   createLocalSessionRequestSchema,
+  provePairingRequestSchema,
   redeemAccessPairingRequestSchema,
   setRequireSignInRequestSchema,
   type SetRequireSignInRequest,
@@ -463,6 +464,8 @@ import {
   type AccessPairing,
   type AccessSessionResponse,
   type AccessSignOutResponse,
+  type PairingProof,
+  type ProvePairingRequest,
   type RedeemAccessPairingRequest,
   type RedeemAccessPairingResponse,
   type RevokeAccessCredentialResponse,
@@ -505,6 +508,14 @@ export const publicApiRoutes = {
       method: "post",
       request: noRequest(),
       response: jsonResponse<AccessPairing>(),
+    }),
+    provePairing: defineRoute({
+      path: "/access/pairings/proof",
+      method: "post",
+      request: jsonRequest<EmptyInput, ProvePairingRequest>(
+        provePairingRequestSchema,
+      ),
+      response: jsonResponse<PairingProof>(),
     }),
     redeemPairing: defineRoute({
       path: "/access/pairings/redeem",

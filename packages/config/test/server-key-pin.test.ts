@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   formatPairingLink,
+  pairingLinkTarget,
   parsePairingLink,
   parseServerKeyPin,
+  serverAddress,
 } from "../src/server-key-pin.js";
 
 const KEY = "+/+/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -79,5 +81,84 @@ describe("pairing links", () => {
       ok: false,
       problem: "not-a-pairing-link",
     });
+  });
+});
+
+describe("server addresses", () => {
+  it.each([
+    ["http://192.168.1.5:38886/x", "192.168.1.5", 38886],
+    ["http://box.example", "box.example", 80],
+    ["wss://box.example/ws", "box.example", 443],
+    ["https://[::1]:9/", "[::1]", 9],
+  ])("reads the address of %s", (url, hostname, port) => {
+    expect(serverAddress(url)).toEqual({ hostname, port });
+  });
+});
+
+describe("the address a pairing link points at", () => {
+  const localNetwork = {
+    encryptedUrls: ["https://192.168.1.5:38886", "https://10.0.0.2:38886"],
+    serverKey: KEY,
+  };
+  const target = (
+    change: Partial<Parameters<typeof pairingLinkTarget>[0]> = {},
+  ) =>
+    pairingLinkTarget({
+      connectionTrusted: true,
+      localNetwork,
+      origin: null,
+      plainHttpEnabled: true,
+      ...change,
+    });
+
+  it("defaults to the local network with the server key", () => {
+    expect(target()).toEqual({
+      origin: "http://192.168.1.5:38886",
+      serverKey: KEY,
+    });
+    expect(target({ plainHttpEnabled: false })?.origin).toBe(
+      "https://192.168.1.5:38886",
+    );
+    expect(
+      target({ localNetwork: { encryptedUrls: [], serverKey: KEY } }),
+    ).toBeNull();
+  });
+
+  it("adds the key only for the server's own addresses", () => {
+    expect(target({ origin: "http://10.0.0.2:38886" })?.serverKey).toBe(KEY);
+    for (const origin of [
+      "https://box.example",
+      "http://10.0.0.2",
+      "http://10.0.0.3:38886",
+    ]) {
+      expect(target({ origin })).toEqual({ origin, serverKey: null });
+    }
+  });
+
+  it("keeps the port and the key when bb listens on the default HTTPS port", () => {
+    const onDefaultPort = {
+      encryptedUrls: ["https://192.168.1.5:443"],
+      serverKey: KEY,
+    };
+    expect(target({ localNetwork: onDefaultPort })).toEqual({
+      origin: "http://192.168.1.5:443",
+      serverKey: KEY,
+    });
+    expect(
+      target({ localNetwork: onDefaultPort, plainHttpEnabled: false }),
+    ).toEqual({ origin: "https://192.168.1.5", serverKey: KEY });
+  });
+
+  it("never points at unencrypted HTTP that the server refuses", () => {
+    expect(
+      target({ origin: "http://10.0.0.2:38886", plainHttpEnabled: false }),
+    ).toEqual({ origin: "https://10.0.0.2:38886", serverKey: KEY });
+    expect(
+      target({ origin: "http://box.example", plainHttpEnabled: false })?.origin,
+    ).toBe("http://box.example");
+  });
+
+  it("leaves out a key that arrived over an unencrypted connection", () => {
+    expect(target({ connectionTrusted: false })?.serverKey).toBeNull();
   });
 });
