@@ -839,6 +839,23 @@ async function scenario() {
 
   if (windows && installed !== null) {
     await check("the Windows machine reconnects by command", async () => {
+      const stopped = await command(process.execPath, [
+        join(
+          homedir(),
+          ".bb-machines",
+          `${lanHost}-${port}`,
+          "install-machine-windows.mjs",
+        ),
+        "--stop",
+        "--host-id",
+        installed.id,
+      ]);
+      assert(stopped.code === 0, stopped.text);
+      await until(
+        "the stopped machine to disconnect",
+        60_000,
+        async () => !(await machineState(server, installed.id)).connected,
+      );
       const again = await cliJson(
         local,
         server.dataDir,

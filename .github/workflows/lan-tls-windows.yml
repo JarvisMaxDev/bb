@@ -42,9 +42,28 @@ jobs:
         shell: bash
         run: bash .github/actions/setup-workspace/install-dependencies.sh --ignore-scripts --filter '!@bb/mobile'
 
-      - name: Typecheck changed packages
+      # tsrs, which the typecheck scripts call, has no Windows binary, so this
+      # job builds the generated inputs with Turbo and checks with TypeScript 6.
+      - name: Generate typecheck inputs
         shell: cmd
-        run: pnpm exec turbo run typecheck --filter=@bb/app --filter=@bb/cli --filter=@bb/desktop --filter=@bb/host-daemon --filter=@bb/server --filter=bb-app --filter=@bb/config --filter=@bb/domain --filter=@bb/host-daemon-contract --filter=@bb/server-contract --filter=@bb/templates --filter=bb-plugin-bb--harness --filter=bb-plugin-bb--mcp --continue --output-logs=errors-only --concurrency=2
+        run: pnpm exec turbo run generate generate:profile-worker generate:bb-official-marketplace generate:plugin-scaffold generate:templates generate:api-index build:types --filter=@bb/plugin-build --filter=@bb/process-utils --filter=@bb/server --filter=@bb/templates --filter=@get-bb/plugin-sdk --filter=bb-plugin-bb-guide --output-logs=errors-only --concurrency=2
+
+      - name: Typecheck changed packages
+        shell: bash
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          failed=0
+          check() {
+            echo "::group::$*"
+            (cd "$1" && pnpm exec tsc6 --noEmit "${@:2}") || { failed=1; echo "::error::$* failed"; }
+            echo "::endgroup::"
+          }
+          for package in apps/app apps/cli apps/desktop apps/host-daemon apps/server packages/bb-app packages/config packages/domain packages/host-daemon-contract packages/server-contract packages/templates plugins/bb-harness plugins/mcp; do
+            check "$package"
+          done
+          check apps/app -p tsconfig.node.json
+          exit "$failed"
 
   tests:
     name: Tests (${{ matrix.shard }})
