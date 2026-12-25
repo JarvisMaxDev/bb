@@ -1,3 +1,4 @@
+import type { Agent } from "node:http";
 import ReconnectingWebSocket from "partysocket/ws";
 import {
   type HostDaemonActiveThread,
@@ -30,6 +31,7 @@ export interface ReconnectingWebSocketLike {
 }
 
 interface ReconnectingWebSocketOptions {
+  agent: (url: string) => Agent;
   minReconnectionDelay: number;
   maxReconnectionDelay: number;
   reconnectionDelayGrowFactor: number;
@@ -138,11 +140,15 @@ export function createDefaultReconnectingWebSocket(
   urlProvider: () => Promise<string>,
   options: ReconnectingWebSocketOptions,
 ): ReconnectingWebSocketLike {
-  const { headers, onFrameWritten, protocols, ...reconnectionOptions } =
+  const { agent, headers, onFrameWritten, protocols, ...reconnectionOptions } =
     options;
   return new ReconnectingWebSocket(urlProvider, protocols ?? [], {
     ...reconnectionOptions,
-    WebSocket: createNodeWebSocketConstructor({ headers, onFrameWritten }),
+    WebSocket: createNodeWebSocketConstructor({
+      agent,
+      headers,
+      onFrameWritten,
+    }),
   });
 }
 

@@ -30,7 +30,10 @@ import {
 type ProjectRow = NonNullable<ReturnType<typeof getProject>>;
 type ThreadRow = NonNullable<ReturnType<typeof getThread>>;
 type StandardProject = ProjectRow & { kind: "standard" };
-type HostLookupHub = Pick<NotificationHub, "getDaemonSessionIdForHost">;
+type HostLookupHub = Pick<
+  NotificationHub,
+  "getDaemonSessionIdForHost" | "isDaemonSessionEncrypted"
+>;
 
 interface HostLookupDeps {
   db: DbConnection;
@@ -80,6 +83,9 @@ export function toHostWithStatus(deps: HostLookupDeps, row: HostRow): Host {
           kind,
           displayName:
             serverAccessProviderDisplayName(providerId) ?? providerId,
+          plainHttp:
+            kind === "local-network" &&
+            !deps.hub.isDaemonSessionEncrypted(session.id),
         },
   );
 }

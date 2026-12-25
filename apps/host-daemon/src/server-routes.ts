@@ -9,7 +9,14 @@ import type {
 import type { HostDaemonLogger } from "./logger.js";
 import { writeFileAtomically } from "./server-move/fs.js";
 import { runtimeErrorLogFields } from "./error-utils.js";
+import type { ServerWithKey } from "@bb/config/server-key-pin";
 import { usesSecureInternalFetchTransport } from "./server-client.js";
+import type { ServerKeyMismatchError } from "@bb/config/pinned-tls";
+import {
+  createServerFetch,
+  findServerKeyMismatch,
+  usesPlainHttp,
+} from "./server-fetch.js";
 
 const SERVER_ROUTES_FILE = "server-routes.json";
 
@@ -24,9 +31,12 @@ const persistedServerRoutesSchema = z
           kind: serverRouteKindSchema,
           url: z.string().url(),
           headers: z.record(z.string(), z.string()),
+          serverKey: z.string().min(1).nullable().default(null),
         })
         .strict(),
     ),
+    verified: z.boolean().default(false),
+    keyUnverified: z.boolean().default(false),
   })
   .strict();
 export type PersistedServerRoutes = z.infer<typeof persistedServerRoutesSchema>;
@@ -49,13 +59,27 @@ export interface ConnectGateTarget {
 
 type RouteFetch = (input: URL, init: RequestInit) => Promise<Response>;
 
+export interface ServerRouteConnection {
+  serverKey: string | null;
+  url: string;
+  verified: boolean;
+}
+
+interface AcceptedRoutes {
+  routes: HostDaemonServerRoutes["routes"];
+  verified: boolean;
+  keyUnverified: boolean;
+}
+
 interface Candidate extends ServerRouteTarget {
   key: string;
+  serverKey: string | null;
 }
 
 export interface ServerRouteResolverOptions {
   anchorUrl: string;
   anchorHeaders: Record<string, string>;
+  anchorServerKey?: string | undefined;
   persisted: PersistedServerRoutes | null;
   persist?: (routes: PersistedServerRoutes) => Promise<void>;
   logger: HostDaemonLogger;
@@ -83,8 +107,11 @@ export class ServerRouteResolver {
   private readonly fetchFn: RouteFetch;
   private serverId: string | null;
   private learned: HostDaemonServerRoutes["routes"];
+  private learnedVerified: boolean;
+  private keyUnverified: boolean;
   private activeKey: string;
   private persistence: Promise<void> = Promise.resolve();
+  private readonly reportedServerKeys = new Set<string>();
 
   constructor(private readonly options: ServerRouteResolverOptions) {
     this.anchor = {
@@ -92,6 +119,7 @@ export class ServerRouteResolver {
       url: options.anchorUrl,
       headers: options.anchorHeaders,
       route: null,
+      serverKey: options.anchorServerKey ?? null,
     };
     const persisted =
       options.persisted !== null &&
@@ -100,8 +128,11 @@ export class ServerRouteResolver {
         : null;
     this.serverId = persisted?.serverId ?? null;
     this.learned = persisted?.routes ?? [];
+    this.learnedVerified = persisted?.verified ?? false;
+    this.keyUnverified = persisted?.keyUnverified ?? false;
     this.activeKey = this.anchor.key;
-    this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
+    this.fetchFn =
+      options.fetchFn ?? createServerFetch(() => this.knownServers());
   }
 
   get anchorUrl(): string {
@@ -110,6 +141,18 @@ export class ServerRouteResolver {
 
   get anchorHeaders(): Record<string, string> {
     return this.anchor.headers;
+  }
+
+  knownServers(): readonly ServerWithKey[] {
+    return [
+      { serverKey: this.anchor.serverKey, serverUrl: this.anchor.url },
+      ...this.learned.map(({ serverKey, url }) => ({
+        serverKey,
+        serverUrl: url,
+      })),
+    ].flatMap(({ serverKey, serverUrl }) =>
+      serverKey === null ? [] : [{ serverKey, serverUrl }],
+    );
   }
 
   candidates(): ServerRouteTarget[] {
@@ -121,11 +164,8 @@ export class ServerRouteResolver {
   }
 
   active(): ServerRouteTarget {
-    const candidates = this.rankedCandidates();
-    const active =
-      candidates.find((candidate) => candidate.key === this.activeKey) ??
-      this.anchor;
-    return { url: active.url, headers: active.headers, route: active.route };
+    const { url, headers, route } = this.activeCandidate();
+    return { url, headers, route };
   }
 
   async select(): Promise<ServerRouteTarget> {
@@ -146,7 +186,22 @@ export class ServerRouteResolver {
     return this.active();
   }
 
-  learn(serverRoutes: HostDaemonServerRoutes): void {
+  connection(): ServerRouteConnection {
+    const active = this.activeCandidate();
+    return {
+      serverKey: active.serverKey,
+      url: active.url,
+      verified: this.isVerified(active),
+    };
+  }
+
+  learn(
+    serverRoutes: HostDaemonServerRoutes,
+    receivedOver: ServerRouteConnection,
+  ): void {
+    const accepted = this.acceptedRoutes(serverRoutes.routes, receivedOver);
+    if (accepted === null) return;
+    const { routes, verified, keyUnverified } = accepted;
     if (this.serverId !== null && this.serverId !== serverRoutes.serverId) {
       this.options.logger.warn(
         { previousServerId: this.serverId, serverId: serverRoutes.serverId },
@@ -154,25 +209,50 @@ export class ServerRouteResolver {
       );
     }
     const routesChanged =
-      JSON.stringify(this.learned) !== JSON.stringify(serverRoutes.routes);
+      JSON.stringify(this.learned) !== JSON.stringify(routes) ||
+      (routes.length > 0 &&
+        (this.learnedVerified !== verified ||
+          this.keyUnverified !== keyUnverified));
     const serverIdChanged = this.serverId !== serverRoutes.serverId;
     this.serverId = serverRoutes.serverId;
-    this.learned = serverRoutes.routes;
+    this.learned = routes;
+    this.learnedVerified = verified;
+    this.keyUnverified = keyUnverified;
     if (!routesChanged && !(serverIdChanged && this.learned.length > 0)) {
       return;
     }
     this.options.logger.info(
       {
         serverId: serverRoutes.serverId,
-        routes: serverRoutes.routes.map((route) => ({
+        routes: routes.map((route) => ({
           providerId: route.providerId,
           kind: route.kind,
           url: route.url,
+          encrypted: route.serverKey !== null,
         })),
       },
       "Learned server routes",
     );
     this.persistLearned(serverRoutes.serverId);
+  }
+
+  reportServerKeyMismatch(error: unknown): ServerKeyMismatchError | null {
+    const mismatch = findServerKeyMismatch(error);
+    if (
+      mismatch !== null &&
+      !this.reportedServerKeys.has(mismatch.presentedKey)
+    ) {
+      this.reportedServerKeys.add(mismatch.presentedKey);
+      this.options.logger.error(
+        {
+          address: `${mismatch.address.hostname}:${String(mismatch.address.port)}`,
+          expectedServerKey: mismatch.expectedKey,
+          presentedServerKey: mismatch.presentedKey,
+        },
+        "The server at this address has a different server key, so this machine did not connect. If bb was reinstalled or moved to another computer, reconnect this machine: open Settings → Machines in bb, choose this machine, then Reconnect, and run the command here. Otherwise another computer may be answering at this address.",
+      );
+    }
+    return mismatch;
   }
 
   guardedDownloadTarget(): ServerRouteTarget | null {
@@ -193,22 +273,85 @@ export class ServerRouteResolver {
     return active.route?.kind === "local-network" ? active : null;
   }
 
+  enrollmentTarget(): ServerRouteTarget {
+    const anchor = this.rankedCandidates().find(
+      (candidate) => candidate.key === this.anchor.key,
+    );
+    if (anchor === undefined) return this.active();
+    return { url: anchor.url, headers: anchor.headers, route: anchor.route };
+  }
+
   connectGate(): ConnectGateTarget | null {
     for (const route of this.learned) {
       const credential = route.headers[CONNECT_MACHINE_HEADER]?.trim();
-      if (route.kind === "relay" && credential) {
+      if (route.kind === "relay" && credential && this.isUsable(route.url)) {
         return { serverUrl: route.url, machineCredential: credential };
       }
     }
     const anchorCredential =
       this.anchor.headers[CONNECT_MACHINE_HEADER]?.trim();
-    return anchorCredential
+    return anchorCredential && this.isUsable(this.anchor.url)
       ? { serverUrl: this.anchor.url, machineCredential: anchorCredential }
       : null;
   }
 
   flushPersistence(): Promise<void> {
     return this.persistence;
+  }
+
+  private activeCandidate(): Candidate {
+    const candidates = this.rankedCandidates();
+    return (
+      candidates.find((candidate) => candidate.key === this.activeKey) ??
+      candidates.find((candidate) => candidate.key === this.anchor.key) ??
+      candidates[0] ??
+      this.anchor
+    );
+  }
+
+  private isVerified(candidate: Candidate): boolean {
+    return (
+      candidate.serverKey !== null ||
+      (!usesPlainHttp(candidate.url) &&
+        (candidate.key === this.anchor.key || this.learnedVerified))
+    );
+  }
+
+  private acceptedRoutes(
+    offered: HostDaemonServerRoutes["routes"],
+    { serverKey, url, verified }: ServerRouteConnection,
+  ): AcceptedRoutes | null {
+    if (!verified && this.learned.some((route) => route.serverKey !== null)) {
+      this.options.logger.warn(
+        { url },
+        "Ignoring server routes that arrived over a connection this machine can't verify; it already knows the server key",
+      );
+      return null;
+    }
+    const expectedKey = serverKey ?? this.anchor.serverKey;
+    const routes = offered.filter(
+      (route) =>
+        route.serverKey === null ||
+        (new URL(route.url).protocol === "https:" &&
+          (expectedKey === null ? verified : route.serverKey === expectedKey)),
+    );
+    const refused = routes.length < offered.length;
+    if (refused && expectedKey !== null) {
+      this.options.logger.warn(
+        { receivedOver: url },
+        "Ignoring a server route with a different server key than the one this machine trusts",
+      );
+    } else if (refused) {
+      this.options.logger.info(
+        { receivedOver: url },
+        "Not using the encrypted server route: its key arrived over a connection this machine can't verify. Reconnect the machine in Settings → Machines to encrypt its connection.",
+      );
+    }
+    return { routes, verified, keyUnverified: refused && !verified };
+  }
+
+  private isUsable(url: string): boolean {
+    return this.knownServers().length === 0 || !usesPlainHttp(url);
   }
 
   private rankedCandidates(): Candidate[] {
@@ -224,12 +367,21 @@ export class ServerRouteResolver {
             ? { ...this.anchor.headers, ...route.headers }
             : route.headers,
         route: { providerId: route.providerId, kind: route.kind },
+        serverKey:
+          (key === this.anchor.key ? this.anchor.serverKey : null) ??
+          route.serverKey,
       });
     }
     if (!candidates.some((candidate) => candidate.key === this.anchor.key)) {
       candidates.push(this.anchor);
     }
-    return candidates;
+    const allowed = candidates.filter(({ url }) => this.isUsable(url));
+    if (!this.keyUnverified || usesPlainHttp(this.anchor.url)) return allowed;
+    return allowed.sort(
+      (left, right) =>
+        Number(right.key === this.anchor.key) -
+        Number(left.key === this.anchor.key),
+    );
   }
 
   private setActive(candidate: Candidate): void {
@@ -278,7 +430,8 @@ export class ServerRouteResolver {
         return false;
       }
       return true;
-    } catch {
+    } catch (error) {
+      this.reportServerKeyMismatch(error);
       return false;
     }
   }
@@ -326,6 +479,8 @@ export class ServerRouteResolver {
       anchorUrl: this.anchor.url,
       serverId,
       routes: this.learned,
+      verified: this.learnedVerified,
+      keyUnverified: this.keyUnverified,
     };
     this.persistence = this.persistence
       .then(() => persist(snapshot))

@@ -23,6 +23,7 @@ describe("MachineLaunchCommand", () => {
       <MachineLaunchCommand
         command={COMMAND}
         windowsCommand="irm windows-command | iex"
+        windowsNotice={null}
         expiresAt={5_000}
         onRegenerate={onRegenerate}
       />,

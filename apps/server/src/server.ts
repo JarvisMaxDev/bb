@@ -16,6 +16,7 @@ import {
 import {
   enrolledInstallerScript,
   enrolledWindowsInstallerScript,
+  windowsEnrollment,
   windowsInstallerFailureScript,
 } from "./services/machines/manual-enrollment-command.js";
 import { reconnectBootstrapForCredential } from "./services/machines/reconnect.js";
@@ -108,6 +109,7 @@ import {
 } from "./request-context.js";
 import {
   accessProblemMessage,
+  DIRECT_TLS_CONTEXT_KEY,
   getRequestAccess,
   isAuthenticatedAccess,
   requiresAuthenticatedAccess,
@@ -708,10 +710,16 @@ export function createApp(
         { headers },
       );
     }
+    const windows = windowsEnrollment(bootstrap);
+    if (windows.bootstrap === null) {
+      return new Response(windowsInstallerFailureScript(windows.notice), {
+        headers,
+      });
+    }
     return new Response(
       enrolledWindowsInstallerScript(
         await readFile(INSTALL_MACHINE_WINDOWS_SCRIPT_PATH, "utf8"),
-        bootstrap,
+        windows.bootstrap,
       ),
       { headers },
     );
@@ -1158,7 +1166,10 @@ export function createApp(
       });
       const events = createDaemonSocketEvents(
         deps,
-        target,
+        {
+          ...target,
+          encrypted: context.get(DIRECT_TLS_CONTEXT_KEY) === true,
+        },
         pluginService,
         serverMove,
       );

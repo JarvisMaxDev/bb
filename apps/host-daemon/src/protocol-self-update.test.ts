@@ -458,18 +458,22 @@ describe("protocol self-update", () => {
       persistedRoutes: {
         anchorUrl: "http://192.168.1.5:38886",
         serverId: "srv_test",
+        verified: false,
+        keyUnverified: false,
         routes: [
           {
             providerId: "local-network",
             kind: "local-network",
             url: "http://192.168.1.5:38886",
             headers: {},
+            serverKey: null,
           },
           {
             providerId: "connect",
             kind: "relay",
             url: "https://owner.getbb.app",
             headers: { "x-bb-connect-machine": "bbcm_machine" },
+            serverKey: null,
           },
         ],
       },

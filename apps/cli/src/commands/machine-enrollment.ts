@@ -13,7 +13,12 @@ import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { mutateManagedJsonFile } from "@bb/config/managed-json-file";
+import { parseServerKeyPin } from "@bb/config/server-key-pin";
 import { z } from "zod";
+import {
+  fetchTrustingKey,
+  UntrustedServerError,
+} from "../server-connection.js";
 
 const serverUrlSchema = z
   .string()
@@ -31,6 +36,15 @@ const serverUrlSchema = z
 const bootstrapSchema = z.strictObject({
   hostId: z.string().min(1),
   serverUrl: serverUrlSchema,
+  serverKey: z
+    .string()
+    .transform((value, context) => {
+      const pin = parseServerKeyPin(value);
+      if (pin !== null) return pin;
+      context.addIssue({ code: "custom", message: "Invalid server key" });
+      return z.NEVER;
+    })
+    .optional(),
   headers: z.record(z.string(), z.string()).optional(),
   credential: z.string().min(1),
   expiresAt: z.number().finite().positive(),
@@ -40,6 +54,7 @@ const bootstrapSchema = z.strictObject({
 const configSchema = z.looseObject({
   serverUrl: serverUrlSchema.optional(),
   serverHeaders: z.record(z.string(), z.string()).optional(),
+  serverKey: z.string().optional(),
 });
 const authSchema = z.object({
   hostId: z.string().min(1),
@@ -101,7 +116,7 @@ export async function enrollMachine(
   runtime: {
     env?: NodeJS.ProcessEnv;
     homeDir?: string;
-    fetchFn?: typeof fetch;
+    fetchFn?: (input: URL, init: RequestInit) => Promise<Response>;
   } = {},
 ): Promise<{ hostId: string }> {
   const env = runtime.env ?? process.env;
@@ -124,12 +139,22 @@ export async function enrollMachine(
   }
   let bootstrap: z.infer<typeof bootstrapSchema>;
   try {
-    bootstrap = bootstrapSchema.parse(JSON.parse(input));
+    bootstrap = bootstrapSchema
+      .refine(
+        ({ serverKey, serverUrl }) =>
+          serverKey === undefined || new URL(serverUrl).protocol === "https:",
+      )
+      .parse(JSON.parse(input));
   } catch {
     throw new Error("Invalid machine enrollment bootstrap");
   }
+  const { reconnect = false, serverKey } = bootstrap;
   const home = runtime.homeDir ?? homedir();
   const serverUrl = normalizeUrl(bootstrap.serverUrl);
+  const isOtherServer = (configuredUrl: string | undefined): boolean =>
+    configuredUrl !== undefined &&
+    !reconnect &&
+    normalizeUrl(configuredUrl) !== serverUrl;
   const dataDir = resolve(
     env.BB_DATA_DIR ??
       bootstrap.dataDir ??
@@ -162,7 +187,7 @@ export async function enrollMachine(
     if (
       auth.hostId !== bootstrap.hostId ||
       (persistedId && persistedId !== bootstrap.hostId) ||
-      (config.serverUrl && normalizeUrl(config.serverUrl) !== serverUrl)
+      isOtherServer(config.serverUrl)
     )
       throw new Error("Refusing to overwrite a different machine identity");
     if (!config.serverUrl)
@@ -192,7 +217,7 @@ export async function enrollMachine(
   if (
     (auth && auth.hostId !== bootstrap.hostId) ||
     (persistedId && persistedId !== bootstrap.hostId) ||
-    (config.serverUrl && normalizeUrl(config.serverUrl) !== serverUrl)
+    isOtherServer(config.serverUrl)
   )
     throw new Error("Refusing to overwrite a different machine identity");
   async function prepareRuntime(): Promise<void> {
@@ -218,7 +243,10 @@ export async function enrollMachine(
   }
   if (bootstrap.expiresAt <= Date.now())
     throw new Error("Machine enrollment bootstrap has expired");
-  const fetchFn = runtime.fetchFn ?? fetch;
+  const fetchFn =
+    runtime.fetchFn ??
+    ((input: URL, init: RequestInit) =>
+      fetchTrustingKey(input, init, serverKey ?? null));
   const signal = AbortSignal.timeout(60_000);
   const configPath = join(dataDir, "config.json");
   config = await mutateManagedJsonFile({
@@ -226,13 +254,14 @@ export async function enrollMachine(
     read: async () =>
       configSchema.parse(JSON.parse((await readOptional(configPath)) ?? "{}")),
     mutate: (current) => {
-      if (current.serverUrl && normalizeUrl(current.serverUrl) !== serverUrl) {
+      if (isOtherServer(current.serverUrl)) {
         throw new Error("Refusing to overwrite a different machine identity");
       }
       const next: z.infer<typeof configSchema> = {
         ...current,
         serverUrl,
         serverHeaders: bootstrap.headers,
+        serverKey,
       };
       delete next.machineCredential;
       delete next.connectMachineId;
@@ -261,7 +290,8 @@ export async function enrollMachine(
     );
     if (response.status !== 201) throw new Error();
     enrolled = authSchema.parse(await response.json());
-  } catch {
+  } catch (error) {
+    if (error instanceof UntrustedServerError) throw error;
     throw new Error("Could not exchange machine enrollment credential");
   }
   if (enrolled.hostId !== bootstrap.hostId)

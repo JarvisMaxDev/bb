@@ -251,7 +251,10 @@ async function openMockDaemon(harness: TestAppHarness) {
     resumeFrom: null,
     sessionId,
   });
-  const events = createDaemonSocketEvents(harness.deps, target);
+  const events = createDaemonSocketEvents(harness.deps, {
+    ...target,
+    encrypted: false,
+  });
   const socket = mockRawSocket();
   events.onOpen(socket);
   return { events, reconnectGraceMs, sessionId, socket };

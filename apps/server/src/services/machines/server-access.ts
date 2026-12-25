@@ -30,6 +30,7 @@ import type {
   ServerAccessStatus,
   ServerRoute,
 } from "@bb/server-contract";
+import { sameServerAddress } from "@bb/config/server-key-pin";
 import { decideWithinBox } from "../threads/dispatch-hooks.js";
 import type { WorkSessionDeps } from "../../types.js";
 import {
@@ -41,6 +42,10 @@ import {
 } from "../plugins/plugin-server-access-registry.js";
 import { getMachineProvider } from "../plugins/plugin-machine-provider-registry.js";
 import { localNetworkState } from "../server-routes/local-network.js";
+
+export interface MachineServerAccessGrant extends ServerAccessGrant {
+  serverKey?: string;
+}
 
 type Dependencies = Pick<WorkSessionDeps, "db" | "hub" | "logger">;
 
@@ -220,19 +225,11 @@ async function providerAvailability(
       };
     }
     const [serverUrl] = state.urls;
-    if (serverUrl === undefined) {
-      return {
-        availability: {
-          status: "unavailable",
-          message:
-            "Only encrypted connections are accepted, and other machines and phones can't use them yet. Turn on Allow unencrypted HTTP on this route (or run `bb settings general localNetworkPlainHttpEnabled true`) to let them connect",
-        },
-        urls: [],
-        answered: true,
-      };
-    }
     return {
-      availability: { status: "available", serverUrl },
+      availability: {
+        status: "available",
+        ...(serverUrl === undefined ? {} : { serverUrl }),
+      },
       urls: state.urls,
       answered: true,
     };
@@ -452,6 +449,26 @@ function abortable<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
   });
 }
 
+function coreGrant(
+  entry: ServerAccessProviderEntry,
+  hostId: string,
+  serverUrl: string | undefined,
+): MachineServerAccessGrant {
+  const { encryptedUrls, serverKey } = localNetworkState();
+  const encryptedUrl =
+    entry.id === LOCAL_NETWORK_SERVER_ACCESS_PROVIDER_ID
+      ? encryptedUrls[0]
+      : encryptedUrls.find(
+          (url) => serverUrl !== undefined && sameServerAddress(url, serverUrl),
+        );
+  if (encryptedUrl !== undefined && serverKey !== null) {
+    return { id: hostId, serverUrl: encryptedUrl, serverKey };
+  }
+  if (serverUrl === undefined)
+    throw new Error("Server access provider is unavailable");
+  return { id: hostId, serverUrl };
+}
+
 async function acquireGrant(
   deps: Dependencies,
   args: {
@@ -461,7 +478,7 @@ async function acquireGrant(
     signal: AbortSignal;
     recordFailure: boolean;
   },
-): Promise<ServerAccessGrant> {
+): Promise<MachineServerAccessGrant> {
   const { entry } = args;
   args.signal.throwIfAborted();
   const host = getHost(deps.db, args.hostId);
@@ -471,14 +488,12 @@ async function acquireGrant(
     hostId: args.hostId,
     providerId: entry.id,
   });
-  let grant: ServerAccessGrant;
+  let grant: MachineServerAccessGrant;
   if (entry.record === null) {
     const { availability } = await providerAvailability(deps, entry);
     if (availability.status !== "available")
       throw new Error(availability.message);
-    if (availability.serverUrl === undefined)
-      throw new Error("Server access provider is unavailable");
-    grant = { id: args.hostId, serverUrl: availability.serverUrl };
+    grant = coreGrant(entry, args.hostId, availability.serverUrl);
   } else {
     const record = entry.record;
     let availability: z.infer<typeof availabilitySchema>;
@@ -582,7 +597,7 @@ async function resolve(
     hostId: string;
     signal: AbortSignal;
   },
-): Promise<ServerAccessGrant> {
+): Promise<MachineServerAccessGrant> {
   args.signal.throwIfAborted();
   const host = getHost(deps.db, args.hostId);
   if (!host || host.destroyedAt !== null)
@@ -678,7 +693,7 @@ async function release(
 async function repair(
   deps: Dependencies,
   args: { key: string; hostId: string; signal: AbortSignal },
-): Promise<ServerAccessGrant> {
+): Promise<MachineServerAccessGrant> {
   args.signal.throwIfAborted();
   const host = getHost(deps.db, args.hostId);
   if (!host || host.destroyedAt !== null)
@@ -706,23 +721,47 @@ export interface HostRoutesOptions {
   providerDeadlineMs?: number;
 }
 
+function coreRoutes(
+  entry: ServerAccessProviderEntry,
+  host: ReturnType<typeof getHost>,
+  plainUrls: readonly string[],
+): HostDaemonServerRoute[] {
+  const route = (
+    url: string,
+    serverKey: string | null,
+  ): HostDaemonServerRoute => ({
+    providerId: entry.id,
+    kind: entry.routeKind,
+    url,
+    headers: {},
+    serverKey,
+  });
+  const plain = plainUrls.map((url) => route(url, null));
+  if (
+    entry.id !== LOCAL_NETWORK_SERVER_ACCESS_PROVIDER_ID ||
+    host?.os?.family === "windows"
+  ) {
+    return plain;
+  }
+  const { encryptedUrls, serverKey } = localNetworkState();
+  return serverKey === null
+    ? plain
+    : [...encryptedUrls.map((url) => route(url, serverKey)), ...plain];
+}
+
 export async function routesForHost(
   deps: Dependencies,
   options: HostRoutesOptions,
 ): Promise<HostDaemonServerRoutes> {
   const serverId = getOrCreateServerId(deps.db);
   if (!serverRoutesEnabled(deps)) return { serverId, routes: [] };
-  const entries = providersReachableBy(deps, getHost(deps.db, options.hostId));
+  const host = getHost(deps.db, options.hostId);
+  const entries = providersReachableBy(deps, host);
   const perProvider = entries.map(async (entry) => {
     if (entry.record === null) {
       const { availability, urls } = await providerAvailability(deps, entry);
       return availability.status === "available"
-        ? urls.map((url): HostDaemonServerRoute => ({
-            providerId: entry.id,
-            kind: entry.routeKind,
-            url,
-            headers: {},
-          }))
+        ? coreRoutes(entry, host, urls)
         : [];
     }
     try {
@@ -739,6 +778,7 @@ export async function routesForHost(
           kind: entry.routeKind,
           url: grant.serverUrl.replace(/\/$/u, ""),
           headers: grant.headers ?? {},
+          serverKey: null,
         },
       ];
     } catch (error) {

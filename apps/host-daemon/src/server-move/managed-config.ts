@@ -4,6 +4,7 @@ import {
   parseBbAppManagedConfig,
 } from "@bb/config/bb-app-managed-config";
 import { mutateManagedJsonFile } from "@bb/config/managed-json-file";
+import { sameServerAddress } from "@bb/config/server-key-pin";
 import { isFileNotFoundError } from "./fs.js";
 
 const MACHINE_CONNECTION_KEYS = [
@@ -11,6 +12,7 @@ const MACHINE_CONNECTION_KEYS = [
   "serverHeaders",
   "machineCredential",
   "connectMachineId",
+  "serverKey",
 ] as const;
 
 const MACHINE_CREDENTIAL_KEYS = [
@@ -73,6 +75,12 @@ export async function rewriteManagedConfigServer(
       ...current,
       serverUrl: args.serverUrl,
     };
+    if (
+      typeof current.serverUrl !== "string" ||
+      !sameServerAddress(current.serverUrl, args.serverUrl)
+    ) {
+      delete next.serverKey;
+    }
     if (args.headers === null) {
       return next;
     }
@@ -113,6 +121,7 @@ export async function switchConfigToLocalServer(args: {
       ...current,
       serverUrl: args.serverUrl,
     };
+    delete next.serverKey;
     for (const key of MACHINE_CREDENTIAL_KEYS) {
       delete next[key];
     }

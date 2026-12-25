@@ -1113,6 +1113,38 @@ fs.writeFileSync(path.join(process.env.BB_DATA_DIR, "config.json"), JSON.stringi
     expect(existsSync(join(fixture.dataDir, "npm.log"))).toBe(false);
   });
 
+  it("downloads the package only from the server with the bundle's key", () => {
+    const fixture = createFixture();
+    writeServerInstallTools(fixture, 200);
+    const realCurl = readFileSync(join(fixture.binDir, "curl"), "utf8");
+    const seenConfig = join(fixture.homeDir, "seen-curl-config");
+    writeExecutable(
+      join(fixture.binDir, "curl"),
+      realCurl.replace(
+        "#!/bin/sh\n",
+        `#!/bin/sh
+previous=
+for argument in "$@"; do
+  if [ "$previous" = --config ]; then cat "$argument" >${JSON.stringify(seenConfig)}; fi
+  previous=$argument
+done
+`,
+      ),
+    );
+    const serverKey = `${"A".repeat(43)}=`;
+    const result = runScript(BOOTSTRAP_ARGS, fixture, {
+      BB_ENROLLMENT: JSON.stringify({
+        ...JSON.parse(bootstrapBundle()),
+        serverKey,
+      }),
+      BB_INSTALL_SKIP_SERVICE: "1",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(seenConfig, "utf8")).toBe(
+      `insecure\npinnedpubkey = "sha256//${serverKey}"\nmax-redirs = 0\n`,
+    );
+  });
+
   it("retries a transient server artifact download failure", () => {
     const fixture = createFixture();
     writeServerInstallTools(fixture, 200, FIXTURE_ARTIFACT_DIGEST, 1);
@@ -2015,4 +2047,55 @@ fi
       "--user show-environment\n--user disable --now bb-host-daemon-machine-getbb-app.service\n--user daemon-reload\n--user enable bb-host-daemon-machine-getbb-app-host-test.service\n--user restart bb-host-daemon-machine-getbb-app-host-test.service\n",
     );
   });
+
+  it.each([true, false])(
+    "stops for an earlier systemd unit that can't be disabled only if it still runs: %s",
+    async (running) => {
+      const fixture = createFixture();
+      writeJoinedState(fixture);
+      writeServerInstallTools(fixture, 200);
+      writeExecutable(join(fixture.binDir, "uname"), "#!/bin/sh\necho Linux\n");
+      const serviceDir = join(fixture.homeDir, ".config/systemd/user");
+      mkdirSync(serviceDir, { recursive: true });
+      const legacyServiceFile = join(
+        serviceDir,
+        "bb-host-daemon-machine-getbb-app.service",
+      );
+      const port = await assignFixtureDaemonPort(fixture.dataDir);
+      writeFileSync(
+        legacyServiceFile,
+        `[Service]
+ExecStart="node" "bb-app" host-daemon --auto-update --host-daemon-port "${port}" --server-url "https://machine.getbb.app"
+Environment="BB_DATA_DIR=${fixture.dataDir}"
+`,
+      );
+      writeExecutable(
+        join(fixture.binDir, "systemctl"),
+        `#!/bin/sh
+printf '%s\n' "$*" >>"${join(fixture.dataDir, "systemctl.log")}"
+if [ "$*" = "--user disable --now bb-host-daemon-machine-getbb-app.service" ]; then exit 1; fi
+if [ "$*" = "--user is-active bb-host-daemon-machine-getbb-app.service" ]; then exit ${running ? 0 : 3}; fi
+if [ "$*" = "--user restart bb-host-daemon-machine-getbb-app-host-test.service" ]; then
+  BB_DATA_DIR="${fixture.dataDir}" "${join(fixture.dataDir, "npm/bin/bb-app")}" host-daemon --host-daemon-port "${port}" --server-url https://machine.getbb.app >/dev/null 2>&1 &
+  echo $! >"${join(fixture.dataDir, "service-daemon.pid")}"
+fi
+`,
+      );
+
+      const result = runScript(BOOTSTRAP_ARGS, fixture);
+
+      expect(existsSync(legacyServiceFile)).toBe(running);
+      const log = readFileSync(join(fixture.dataDir, "systemctl.log"), "utf8");
+      if (!running) {
+        expect(result.status, result.stderr).toBe(0);
+        expect(log).toContain("--user enable");
+        return;
+      }
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        "Could not stop this machine's earlier service",
+      );
+      expect(log).not.toContain("--user enable");
+    },
+  );
 });

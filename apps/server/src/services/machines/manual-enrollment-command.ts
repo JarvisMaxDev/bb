@@ -1,4 +1,11 @@
+import { sameServerAddress } from "@bb/config/server-key-pin";
+import { localNetworkState } from "../server-routes/local-network.js";
 import type { EnrollmentBootstrap } from "./enrollments.js";
+
+const WINDOWS_PLAIN_HTTP_NOTICE =
+  "Windows machines connect over unencrypted HTTP for now, so anyone on this network can read their traffic.";
+const WINDOWS_UNAVAILABLE_NOTICE =
+  "Windows machines can't use encrypted connections yet, and this bb accepts only those on the local network. To add one, turn on Allow unencrypted HTTP for Local network in Settings → Machines, then make a new command.";
 
 function quote(value: string): string {
   return "'" + value.replaceAll("'", "'\"'\"'") + "'";
@@ -9,6 +16,9 @@ export function manualEnrollmentCommand(
 ): string {
   const header = `X-BB-Enrollment: ${bootstrap.credential}`;
   const installerUrl = new URL("/install.sh", bootstrap.serverUrl).href;
+  if (bootstrap.serverKey !== undefined) {
+    return `curl -sS --no-location --fail-with-body --insecure --pinnedpubkey ${quote(`sha256//${bootstrap.serverKey}`)} -H ${quote(header)} ${quote(installerUrl)} | sh`;
+  }
   return `curl -sSL --fail-with-body -H ${quote(header)} ${quote(installerUrl)} | sh`;
 }
 
@@ -21,6 +31,39 @@ export function manualEnrollmentPowerShellCommand(
 ): string {
   const installerUrl = new URL("/install.ps1", bootstrap.serverUrl).href;
   return `irm -Headers @{ 'X-BB-Enrollment' = ${quotePowerShell(bootstrap.credential)} } ${quotePowerShell(installerUrl)} | iex`;
+}
+
+export type WindowsEnrollment =
+  | { bootstrap: EnrollmentBootstrap; notice: string | null }
+  | { bootstrap: null; notice: string };
+
+export function windowsEnrollment(
+  bootstrap: EnrollmentBootstrap,
+): WindowsEnrollment {
+  const { serverKey, ...plain } = bootstrap;
+  if (serverKey === undefined) return { bootstrap, notice: null };
+  const serverUrl = localNetworkState().urls.find((url) =>
+    sameServerAddress(url, bootstrap.serverUrl),
+  );
+  return serverUrl === undefined
+    ? { bootstrap: null, notice: WINDOWS_UNAVAILABLE_NOTICE }
+    : { bootstrap: { ...plain, serverUrl }, notice: WINDOWS_PLAIN_HTTP_NOTICE };
+}
+
+export function enrollmentCommands(bootstrap: EnrollmentBootstrap): {
+  command: string;
+  windowsCommand: string | null;
+  windowsNotice: string | null;
+} {
+  const windows = windowsEnrollment(bootstrap);
+  return {
+    command: manualEnrollmentCommand(bootstrap),
+    windowsCommand:
+      windows.bootstrap === null
+        ? null
+        : manualEnrollmentPowerShellCommand(windows.bootstrap),
+    windowsNotice: windows.notice,
+  };
 }
 
 export function windowsInstallerFailureScript(message: string): string {

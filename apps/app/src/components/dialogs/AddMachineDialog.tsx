@@ -176,7 +176,8 @@ export function MachineAccessGate({
 
 export interface EnrollmentCommand {
   value: string;
-  windowsValue: string;
+  windowsValue: string | null;
+  windowsNotice: string | null;
   expiresAt: number;
   unavailable: boolean;
 }
@@ -243,6 +244,7 @@ async function createManualMachine(
         setCommand({
           value: currentEnrollment.command,
           windowsValue: currentEnrollment.windowsCommand,
+          windowsNotice: currentEnrollment.windowsNotice,
           expiresAt: currentEnrollment.expiresAt,
           unavailable: false,
         });
@@ -254,6 +256,7 @@ async function createManualMachine(
             : {
                 value: usedEnrollment.command,
                 windowsValue: usedEnrollment.windowsCommand,
+                windowsNotice: usedEnrollment.windowsNotice,
                 expiresAt: usedEnrollment.expiresAt,
                 unavailable: true,
               },
@@ -414,6 +417,10 @@ export function QuickMachineSetupView({
       </div>
     );
   }
+  const shownCommand =
+    (platform === "windows" ? command?.windowsValue : command?.value) ?? null;
+  const notice =
+    platform === "windows" ? (command?.windowsNotice ?? null) : null;
   return (
     <div className="flex flex-col gap-3 text-xs text-muted-foreground">
       <div className="flex flex-col gap-2">
@@ -443,12 +450,13 @@ export function QuickMachineSetupView({
             ))}
           </div>
         </div>
-        {command === null ? null : (
+        {notice === null ? null : (
+          <p className="text-xs text-warning-text">{notice}</p>
+        )}
+        {command === null || shownCommand === null ? null : (
           <QuickMachineCommand
             key={command.value}
-            command={
-              platform === "windows" ? command.windowsValue : command.value
-            }
+            command={shownCommand}
             expiresAt={command.expiresAt}
             unavailable={command.unavailable}
             onRegenerate={onRegenerate}
@@ -569,6 +577,7 @@ export function ManualMachineSetupView({
           key={command.value}
           command={command.value}
           windowsCommand={command.windowsValue}
+          windowsNotice={command.windowsNotice}
           expiresAt={command.expiresAt}
           unavailable={command.unavailable}
           onRegenerate={onRegenerate}
@@ -640,19 +649,21 @@ const MACHINE_LAUNCH_PLATFORMS: readonly {
 export function MachineLaunchCommand({
   command,
   windowsCommand,
+  windowsNotice,
   expiresAt,
   unavailable = false,
   onRegenerate,
 }: {
   command: string;
-  windowsCommand: string;
+  windowsCommand: string | null;
+  windowsNotice: string | null;
   expiresAt: number;
   unavailable?: boolean;
   onRegenerate: () => void;
 }) {
   const [platform, setPlatform] = useState<MachineLaunchPlatform>("posix");
   const shownCommand = platform === "windows" ? windowsCommand : command;
-  const { copied, copy } = useClipboardCopy({ text: shownCommand });
+  const { copied, copy } = useClipboardCopy({ text: shownCommand ?? "" });
   const remaining = useCountdown(expiresAt);
   const expired = remaining <= 0;
   return (
@@ -675,15 +686,20 @@ export function MachineLaunchCommand({
             {option.label}
           </Button>
         ))}
-        {platform === "windows" ? (
+        {platform === "windows" && windowsCommand !== null ? (
           <span className="ml-auto text-xs text-subtle-foreground">
             Run in PowerShell
           </span>
         ) : null}
       </div>
-      <pre className="overflow-x-auto whitespace-pre-wrap break-all p-3 font-mono text-xs text-foreground">
-        {shownCommand}
-      </pre>
+      {platform === "windows" && windowsNotice !== null ? (
+        <p className="px-3 pt-3 text-xs text-warning-text">{windowsNotice}</p>
+      ) : null}
+      {shownCommand === null ? null : (
+        <pre className="overflow-x-auto whitespace-pre-wrap break-all p-3 font-mono text-xs text-foreground">
+          {shownCommand}
+        </pre>
+      )}
       <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2">
         {unavailable ? (
           <span role="status" className="text-xs text-subtle-foreground">
@@ -717,7 +733,7 @@ export function MachineLaunchCommand({
           size="sm"
           variant="outline"
           className="ml-auto h-7 px-2.5 text-xs"
-          disabled={expired || unavailable}
+          disabled={expired || unavailable || shownCommand === null}
           onClick={() => void copy()}
         >
           {copied ? "Copied" : "Copy"}

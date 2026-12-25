@@ -1,4 +1,8 @@
-import type { Host, MachineLifecycle } from "@bb/domain";
+import {
+  canEncryptMachineConnection,
+  type Host,
+  type MachineLifecycle,
+} from "@bb/domain";
 import { formatRelativeTime } from "@/lib/relative-time";
 
 export type MachineStatusTone = "online" | "attention" | "failed" | "offline";
@@ -50,7 +54,10 @@ export function machineStatusLabel({
 }
 
 export function canReconnectMachine(host: Host): boolean {
-  return host.status !== "connected" && host.lifecycle.phase === "active";
+  return (
+    host.lifecycle.phase === "active" &&
+    (host.status !== "connected" || canEncryptMachineConnection(host))
+  );
 }
 
 export function canForceRemoveMachine(host: Host): boolean {

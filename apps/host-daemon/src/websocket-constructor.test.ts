@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
 
 const moduleUrl = new URL("./websocket-constructor.ts", import.meta.url).href;
+const serverFetchUrl = new URL("./server-fetch.ts", import.meta.url).href;
 const envProxySupported =
   process.allowedNodeEnvironmentFlags.has("--use-env-proxy");
 
@@ -107,10 +108,12 @@ async function dialInChild(
 ): Promise<Record<string, string>> {
   const script = `
     const { createNodeWebSocketConstructor } = await import(${JSON.stringify(moduleUrl)});
+    const { unpinnedAgent } = await import(${JSON.stringify(serverFetchUrl)});
     const dials = ${JSON.stringify(dials)};
     const results = {};
     for (const dial of dials) {
       const WebSocket = createNodeWebSocketConstructor({
+        agent: unpinnedAgent,
         headers: dial.headers === undefined ? undefined : () => dial.headers,
         onFrameWritten: () => {},
       });

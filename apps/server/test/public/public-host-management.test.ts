@@ -129,6 +129,7 @@ describe("public host management", () => {
         grantId: host.id,
       });
       let accessToken = "old-access";
+      let serverUrl = "https://relay.example.com";
       const release = vi.fn(async () => {
         accessToken = "new-access";
       });
@@ -140,7 +141,7 @@ describe("public host management", () => {
         availability: () => ({ status: "available" as const }),
         acquire: async () => ({
           id: host.id,
-          serverUrl: "https://relay.example.com",
+          serverUrl,
           headers: { "x-access-token": accessToken },
         }),
         release,
@@ -164,6 +165,27 @@ describe("public host management", () => {
       expect(await readJson(refused)).toMatchObject({
         code: "machine_reconnect_not_needed",
       });
+      const shownRoute = async () =>
+        (await readJson(
+          await harness.app.request(`${API}/hosts/${host.id}`),
+        )) as { route: unknown };
+      harness.db
+        .update(hostDaemonSessions)
+        .set({ routeProviderId: "local-network", routeKind: "local-network" })
+        .where(eq(hostDaemonSessions.id, session.id))
+        .run();
+      expect(await shownRoute()).toMatchObject({ route: { plainHttp: true } });
+      expect((await reconnect()).status).toBe(201);
+      serverUrl = "http://bb.example.com";
+      const useless = await reconnect();
+      expect(useless.status).toBe(409);
+      expect(await readJson(useless)).toMatchObject({
+        code: "machine_reconnect_unavailable",
+      });
+      serverUrl = "https://relay.example.com";
+      harness.hub.recordDaemonSessionEncryption(session.id, true);
+      expect(await shownRoute()).toMatchObject({ route: { plainHttp: false } });
+      expect((await reconnect()).status).toBe(409);
       harness.hub.unregisterDaemon(session.id);
 
       const stale = await reconnect();

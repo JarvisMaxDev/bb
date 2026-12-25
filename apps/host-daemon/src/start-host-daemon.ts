@@ -34,6 +34,7 @@ import {
   type MachineAuthProxy,
 } from "./machine-auth-proxy.js";
 import { localAccessTokenSource } from "./local-access.js";
+import { createServerFetch, serverKeyForRequest } from "./server-fetch.js";
 import {
   ServerRouteResolver,
   persistServerRoutes,
@@ -46,6 +47,7 @@ interface StartHostDaemonOptions {
   bbExecutableDirectory?: string;
   bridgeBundleDir?: string;
   serverHeaders?: Record<string, string>;
+  serverKey?: string;
   autoUpdate?: boolean;
   supervised?: boolean;
 }
@@ -93,6 +95,10 @@ export async function startHostDaemon(
     if (!serverUrl) {
       throw new Error("Host daemon server URL is required");
     }
+    const { serverKey } = options;
+    if (serverKey !== undefined) {
+      serverKeyForRequest(serverUrl, () => [{ serverKey, serverUrl }]);
+    }
 
     if (persistedAuth && persistedAuth.hostId !== identity.hostId) {
       throw new Error(
@@ -106,6 +112,7 @@ export async function startHostDaemon(
         await enrollDaemonHost({
           hostId: identity.hostId,
           hostName: identity.hostName,
+          fetchFn: createServerFetch(() => [{ serverKey, serverUrl }]),
           serverUrl,
           serverHeaders: options.serverHeaders,
           token:
@@ -143,6 +150,7 @@ export async function startHostDaemon(
     const routes = new ServerRouteResolver({
       anchorUrl: serverUrl,
       anchorHeaders: options.serverHeaders ?? {},
+      anchorServerKey: serverKey,
       persisted: await readPersistedServerRoutes(dataDir, logger),
       persist: persistServerRoutes(dataDir),
       logger,
@@ -161,6 +169,7 @@ export async function startHostDaemon(
       Object.keys(proxyTarget().headers).length > 0
     ) {
       machineAuthProxy = await startMachineAuthProxy({
+        knownServers: () => routes.knownServers(),
         target: proxyTarget,
       });
     }

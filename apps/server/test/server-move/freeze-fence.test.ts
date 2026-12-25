@@ -404,7 +404,12 @@ function snapshotFenceMove(
     hostId: MOVE_SOURCE_HOST_ID,
     handle: (request) =>
       request.command.type === "server_move.probe"
-        ? reply({ reachable: true, message: null, state: "pending" })
+        ? reply({
+            reachable: true,
+            message: null,
+            state: "pending",
+            reconnectRequired: false,
+          })
         : reply(inspectResult()),
   });
   registerFakeDaemon(harness, {
@@ -508,12 +513,18 @@ describe("writes while a server move is frozen", () => {
           requestId: request.requestId,
           commandType: "server_move.probe",
           ok: true,
-          result: { reachable: true, message: null, state: "pending" },
+          result: {
+            reachable: true,
+            message: null,
+            state: "pending",
+            reconnectRequired: false,
+          },
         });
         await expect(probe).resolves.toEqual({
           reachable: true,
           message: null,
           state: "pending",
+          reconnectRequired: false,
         });
 
         feed({ type: "heartbeat" });

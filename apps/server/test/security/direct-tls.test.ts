@@ -13,9 +13,15 @@ import {
   setRequireSignIn,
 } from "@bb/db";
 import { defaultAppSettings } from "@bb/domain";
+import {
+  buildHostDaemonWebSocketProtocols,
+  HOST_DAEMON_PROTOCOL_VERSION,
+} from "@bb/host-daemon-contract";
 import { afterEach, describe, expect, it } from "vitest";
+import WebSocket from "ws";
 import { detectLocalNetworkAddresses } from "../../src/services/server-routes/local-network.js";
 import {
+  createTestDaemonHostKey,
   startTestServer,
   type RunningTestServer,
 } from "../helpers/test-app.js";
@@ -324,6 +330,57 @@ describe("signing in over direct TLS", () => {
         json: turnOn,
       });
       expect(encryptedAgain.status).toBe(200);
+    },
+  );
+});
+
+describe("a machine connected over direct TLS", () => {
+  it.each([true, false])(
+    "is known to be encrypted by the connection it uses: %s",
+    async (encrypted) => {
+      const running = await startTestServer();
+      server = running;
+      const hostId = "host-tls";
+      const authorization = `Bearer ${createTestDaemonHostKey({ hostId })}`;
+      const opened = await overTls(running, "/internal/session/open", {
+        method: "POST",
+        headers: { authorization },
+        json: {
+          hostId,
+          instanceId: "instance-1",
+          hostName: "Host",
+          hasMachineCredential: false,
+          platform: "darwin",
+          dataDir: "/tmp/host-data",
+          localApiPort: null,
+          protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+          activeThreads: [],
+          openThreadWork: [],
+        },
+      });
+      expect(opened.status).toBe(201);
+      const { sessionId } = opened.body as { sessionId: string };
+      const url = new URL(
+        `/internal/ws?sessionId=${sessionId}`,
+        encrypted ? running.tlsUrl : running.baseUrl,
+      );
+      url.protocol = encrypted ? "wss:" : "ws:";
+      const socket = new WebSocket(url, buildHostDaemonWebSocketProtocols(), {
+        headers: { authorization },
+        ...(encrypted
+          ? { agent: createPinnedHttpsAgent(running.serverKey) }
+          : {}),
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          socket.once("message", () => resolve());
+          socket.once("error", reject);
+        });
+        expect(running.hub.getDaemonSessionIdForHost(hostId)).toBe(sessionId);
+        expect(running.hub.isDaemonSessionEncrypted(sessionId)).toBe(encrypted);
+      } finally {
+        socket.terminate();
+      }
     },
   );
 });

@@ -549,6 +549,7 @@ describe("MachinesSettingsSection", () => {
         "curl -fsSL -H 'X-BB-Enrollment: bbde_test' 'https://bb.example.com/install.sh' | sh",
       windowsCommand:
         "irm -Headers @{ 'X-BB-Enrollment' = 'bbde_test' } 'https://bb.example.com/install.ps1' | iex",
+      windowsNotice: null,
       expiresAt: NOW + 15 * 60 * 1000,
       hostId: offlineHost.id,
     });

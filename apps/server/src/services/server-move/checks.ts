@@ -6,12 +6,14 @@ import { isLoopbackHostname } from "@bb/config/loopback";
 import {
   getHost,
   getInstalledPlugin,
+  getSessionById,
   listPathInstalledPluginSources,
   listPluginSchedules,
   listPublicHosts,
   listRunningThreads,
 } from "@bb/db";
 import type { ServerMoveInspectResult } from "@bb/host-daemon-contract";
+import { localNetworkState } from "../server-routes/local-network.js";
 import {
   listServerOwnedEntries,
   readLastServerMoveFile,
@@ -515,6 +517,7 @@ function appendServerStateItems(args: {
   environment: ServerMoveCheckEnvironment;
   items: ServerMoveCheckItem[];
   mode: ServerMoveModeResolution;
+  serverUrl: string | null;
   sourceServerHostId: string | null;
   targetHostId: string;
 }): void {
@@ -553,9 +556,39 @@ function appendServerStateItems(args: {
       detail: `${offlineMachines.map((host) => host.name).join(", ")}. ${
         args.mode.mode === "connect"
           ? "They reconnect through bb connect when they come back."
-          : "They learn the new address from this computer when they come back."
+          : "They learn the new address from this computer when they come back. One that uses an encrypted local network connection has to be reconnected instead."
       }`,
     });
+  }
+  if (args.mode.mode === "direct" && !args.serverUrl?.startsWith("https:")) {
+    const offersServerKey = localNetworkState().encryptedUrls.length > 0;
+    const encryptedMachines = listPublicHosts(deps.db).filter((host) => {
+      if (
+        host.type !== "persistent" ||
+        host.id === args.targetHostId ||
+        host.id === args.sourceServerHostId
+      ) {
+        return false;
+      }
+      const sessionId = deps.hub.getDaemonSessionIdForHost(host.id);
+      if (sessionId === null) return false;
+      const routeKind = getSessionById(deps.db, { sessionId })?.routeKind;
+      return (
+        deps.hub.isDaemonSessionEncrypted(sessionId) ||
+        (offersServerKey &&
+          host.os?.family !== "windows" &&
+          routeKind != null &&
+          routeKind !== "local-network")
+      );
+    });
+    if (encryptedMachines.length > 0) {
+      args.items.push({
+        id: "machines-need-reconnect",
+        severity: "warning",
+        title: `${plural(encryptedMachines.length, "machine", "machines")} may have to be reconnected after the move`,
+        detail: `${encryptedMachines.map((host) => host.name).join(", ")}. The new server has its own key, and a machine that has used an encrypted local network connection doesn't accept a new key by itself. After the move, choose Reconnect in Settings → Machines for each one that doesn't come back.`,
+      });
+    }
   }
   if (getInstalledPlugin(deps.db, DOCS_PLUGIN_ID)?.enabled === true) {
     args.items.push({
@@ -872,6 +905,7 @@ export async function runServerMoveCheck(
     environment,
     items,
     mode,
+    serverUrl,
     sourceServerHostId,
     targetHostId: targetHost.id,
   });

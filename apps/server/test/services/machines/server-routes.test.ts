@@ -316,7 +316,7 @@ describe("server routes", () => {
               signal: AbortSignal.timeout(5_000),
             })
           ).routes.map((route) => route.url),
-        ).toEqual(["http://192.168.1.5:38886"]);
+        ).toEqual(["https://192.168.1.5:38886", "http://192.168.1.5:38886"]);
       } finally {
         access.stop();
       }
@@ -495,10 +495,7 @@ describe("server routes", () => {
       const local = encryptedOnly.status.providers.find(
         (entry) => entry.id === "local-network",
       );
-      expect(local?.availability).toMatchObject({
-        status: "unavailable",
-        message: expect.stringContaining("Allow unencrypted HTTP"),
-      });
+      expect(local?.availability).toEqual({ status: "available" });
     });
   });
 
@@ -525,20 +522,30 @@ describe("server routes", () => {
           {
             providerId: "local-network",
             kind: "local-network",
+            url: "https://192.168.1.5:38886",
+            headers: {},
+            serverKey: IDENTITY.serverKey,
+          },
+          {
+            providerId: "local-network",
+            kind: "local-network",
             url: "http://192.168.1.5:38886",
             headers: {},
+            serverKey: null,
           },
           {
             providerId: "relay",
             kind: "relay",
             url: "https://relay.example.com",
             headers: { "x-relay-machine": `credential-${host.id}` },
+            serverKey: null,
           },
           {
             providerId: "direct",
             kind: "custom",
             url: "https://bb.example.com",
             headers: {},
+            serverKey: null,
           },
         ],
       });
@@ -599,6 +606,7 @@ describe("server routes", () => {
           kind: "relay",
           url: "https://relay.example.com",
           headers: {},
+          serverKey: null,
         },
       ]);
     });

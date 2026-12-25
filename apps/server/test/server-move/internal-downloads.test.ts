@@ -65,7 +65,12 @@ describe("server move downloads", () => {
             request.command.type === "server_move.probe"
               ? {
                   ok: true,
-                  result: { reachable: true, message: null, state: "pending" },
+                  result: {
+                    reachable: true,
+                    message: null,
+                    state: "pending",
+                    reconnectRequired: false,
+                  },
                 }
               : { ok: true, result: inspectResult() },
         });

@@ -419,8 +419,13 @@ export function registerMachineCommands(
             if (enrollmentCommand !== null) {
               console.error("On macOS or Linux, run:");
               console.error(enrollmentCommand.command);
-              console.error("On Windows, run in PowerShell:");
-              console.error(enrollmentCommand.windowsCommand);
+              if (enrollmentCommand.windowsCommand !== null) {
+                console.error("On Windows, run in PowerShell:");
+                console.error(enrollmentCommand.windowsCommand);
+              }
+              if (enrollmentCommand.windowsNotice != null) {
+                console.error(enrollmentCommand.windowsNotice);
+              }
               console.error(
                 enrollmentExpiryNotice(enrollmentCommand.expiresAt),
               );
@@ -531,21 +536,35 @@ export function registerMachineCommands(
           target,
         });
         const sdk = createCliBbSdk(getUrl());
+        const current = await sdk.hosts.get({ hostId });
+        const encrypting = current.route?.plainHttp === true;
         const reconnect = await sdk.hosts.experimental_reconnect({ hostId });
         if (opts.json) {
           outputJson(opts, reconnect);
           return;
         }
+        const onWindows = current.os?.family === "windows";
+        const command = onWindows
+          ? reconnect.windowsCommand
+          : reconnect.command;
+        if (command === null)
+          throw new Error(reconnect.windowsNotice ?? "No Windows command");
         console.log(
           `Machine ${hostId} keeps its host ID. Run this command on the machine within 15 minutes:`,
         );
         console.log("");
-        console.log(reconnect.command);
+        console.log(command);
+        if (onWindows && reconnect.windowsNotice != null)
+          console.error(reconnect.windowsNotice);
         console.error(`Waiting for machine ${hostId} to reconnect…`);
         const deadline = Date.now() + MACHINE_LIFECYCLE_TIMEOUT_MS;
         for (;;) {
           const host = await sdk.hosts.get({ hostId });
-          if (host.status === "connected") break;
+          if (
+            host.status === "connected" &&
+            !(encrypting && host.route?.plainHttp === true)
+          )
+            break;
           if (Date.now() >= deadline)
             throw new Error(
               `Timed out waiting for machine ${hostId} to reconnect`,
@@ -849,7 +868,9 @@ function printMachineTable(hosts: Host[], serverHostId: string | null): void {
     host.kind ?? "",
     formatMachineOs(host.os),
     host.status,
-    host.route?.displayName ?? "",
+    host.route === null
+      ? ""
+      : `${host.route.displayName}${host.route.plainHttp === true ? " (not encrypted)" : ""}`,
     host.machineProviderId ?? "user-enrolled",
     formatMachineLastSeen(host.lastSeenAt, now),
   ]);

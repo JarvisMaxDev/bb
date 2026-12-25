@@ -5,6 +5,7 @@ import {
   type HostDaemonSessionOpenResponse,
 } from "@bb/host-daemon-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ServerKeyMismatchError } from "@bb/config/pinned-tls";
 import type { HostDaemonLogger } from "./logger.js";
 import { ServerResponseError, type ServerClient } from "./server-client.js";
 import type { ProtocolSelfUpdater } from "./protocol-self-update.js";
@@ -387,12 +388,14 @@ describe("ServerConnection", () => {
             kind: "local-network",
             url: lan,
             headers: {},
+            serverKey: null,
           },
           {
             providerId: "connect",
             kind: "relay",
             url: relay,
             headers: { "x-bb-connect-machine": "bbcm_machine" },
+            serverKey: null,
           },
         ],
       },
@@ -556,6 +559,33 @@ describe("ServerConnection", () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(connection.sessionId).toBeNull();
       expect(setSession).toHaveBeenLastCalledWith(null);
+    } finally {
+      await connection.shutdown();
+    }
+  });
+
+  it("says at once what to do when another server answers during a resume", async () => {
+    const { connection, logger, webSocket } = createConnectionFixture();
+    try {
+      await connection.start();
+      const error = new ServerKeyMismatchError({
+        address: { hostname: "192.0.2.5", port: 443 },
+        expectedKey: "expected-key",
+        presentedKey: "presented-key",
+      });
+
+      webSocket.sockets[0]?.onerror?.({ error, message: error.message });
+      webSocket.sockets[0]?.onerror?.({ error, message: error.message });
+
+      expect(logger.error).toHaveBeenCalledOnce();
+      expect(logger.error).toHaveBeenCalledWith(
+        {
+          address: "192.0.2.5:443",
+          expectedServerKey: "expected-key",
+          presentedServerKey: "presented-key",
+        },
+        expect.stringContaining("Reconnect"),
+      );
     } finally {
       await connection.shutdown();
     }

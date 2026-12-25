@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { Host } from "@bb/domain";
 import { Button } from "@bb/shared-ui/button";
 import {
@@ -24,6 +24,15 @@ export function MachineReconnectDialog({
   const reconnectHost = useReconnectHost();
   const hostId = target?.id ?? null;
   const { mutate, reset } = reconnectHost;
+  const prepared = reconnectHost.data ?? null;
+  const overPlainHttp = target?.route?.plainHttp === true;
+  const [encryptingHostId, setEncryptingHostId] = useState<string | null>(null);
+  if (overPlainHttp && prepared === null && encryptingHostId !== hostId) {
+    setEncryptingHostId(hostId);
+  } else if (hostId === null && encryptingHostId !== null) {
+    setEncryptingHostId(null);
+  }
+  const encrypting = hostId !== null && encryptingHostId === hostId;
   useEffect(() => {
     if (hostId === null) {
       reset();
@@ -32,8 +41,10 @@ export function MachineReconnectDialog({
     mutate(hostId);
   }, [hostId, mutate, reset]);
 
-  const prepared = reconnectHost.data ?? null;
-  const reconnected = target !== null && target.status === "connected";
+  const reconnected =
+    target !== null &&
+    target.status === "connected" &&
+    !(encrypting && overPlainHttp);
   const errorMessage = reconnectHost.isError
     ? getMutationErrorMessage({
         error: reconnectHost.error,
@@ -55,7 +66,7 @@ export function MachineReconnectDialog({
             }
           >
             {errorMessage ??
-              `Run this command on ${target?.name ?? "the machine"} to bring it back online. It keeps the machine's projects, environments and history.`}
+              `Run this command on ${target?.name ?? "the machine"} to ${encrypting ? "encrypt its connection to bb" : "bring it back online"}. It keeps the machine's projects, environments and history.`}
           </DialogDescription>
         </DialogHeader>
         {errorMessage === null ? null : (
@@ -76,6 +87,7 @@ export function MachineReconnectDialog({
             key={prepared.command}
             command={prepared.command}
             windowsCommand={prepared.windowsCommand}
+            windowsNotice={prepared.windowsNotice}
             expiresAt={prepared.expiresAt}
             onRegenerate={() => {
               if (hostId !== null) mutate(hostId);

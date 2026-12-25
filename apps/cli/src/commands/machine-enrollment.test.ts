@@ -240,6 +240,45 @@ describe("machine enroll", () => {
     ).toEqual({ hostId: "host_test", hostKey: "replacement-durable" });
   });
 
+  it("stores the server key, and lets only a reconnect move the machine to an encrypted address", async () => {
+    const h = await harness();
+    await h.run();
+    const encrypted = {
+      ...bundle(),
+      serverUrl: "https://192.0.2.1:38886",
+      serverKey: `${"A".repeat(43)}=`,
+    };
+    h.env.BB_ENROLLMENT = JSON.stringify(encrypted);
+    await expect(h.run()).rejects.toThrow("different machine identity");
+    h.env.BB_ENROLLMENT = JSON.stringify({ ...encrypted, reconnect: true });
+    await expect(h.run()).resolves.toEqual({ hostId: "host_test" });
+    expect(
+      JSON.parse(await readFile(join(h.dir, "config.json"), "utf8")),
+    ).toEqual({
+      serverUrl: encrypted.serverUrl,
+      serverKey: encrypted.serverKey,
+    });
+    h.env.BB_ENROLLMENT = JSON.stringify({ ...bundle(), reconnect: true });
+    await h.run();
+    expect(
+      JSON.parse(await readFile(join(h.dir, "config.json"), "utf8")),
+    ).toEqual({ serverUrl: "https://server.example" });
+  });
+
+  it("refuses a damaged server key and a key for an unencrypted address", async () => {
+    const h = await harness();
+    for (const invalid of [
+      { serverKey: "short" },
+      { serverKey: `${"A".repeat(43)}=`, serverUrl: "http://192.0.2.1:38886" },
+    ]) {
+      h.env.BB_ENROLLMENT = JSON.stringify({ ...bundle(), ...invalid });
+      await expect(h.run()).rejects.toThrow(
+        "Invalid machine enrollment bootstrap",
+      );
+    }
+    expect(h.fetchFn).not.toHaveBeenCalled();
+  });
+
   it("refuses a reconnect bundle where this machine was never installed", async () => {
     const h = await harness();
     h.env.BB_ENROLLMENT = JSON.stringify({ ...bundle(), reconnect: true });

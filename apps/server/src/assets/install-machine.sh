@@ -487,7 +487,9 @@ if [ "$adopt" = yes ]; then
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) fail(`${configFile} has an unusable server address.`);
     const headers = config.serverHeaders ?? (typeof config.machineCredential === "string" ? { "x-bb-connect-machine": config.machineCredential } : {});
     if (typeof headers !== "object" || headers === null || Array.isArray(headers) || !Object.values(headers).every((value) => typeof value === "string")) fail(`${configFile} has invalid server headers.`);
-    process.stdout.write(JSON.stringify({ dataDir, hostId: auth.hostId, serverUrl: url.href.replace(/\/$/u, ""), headers }));
+    const serverKey = config.serverKey;
+    if (serverKey !== undefined && (typeof serverKey !== "string" || url.protocol !== "https:")) fail(`${configFile} has an unusable server key.`);
+    process.stdout.write(JSON.stringify({ dataDir, hostId: auth.hostId, serverUrl: url.href.replace(/\/$/u, ""), headers, serverKey }));
   ' "$requested_data_dir"); then
     fail_step "$adopted_identity"
     exit 1
@@ -514,7 +516,6 @@ server_host=$(node -e '
 }
 host_slug=$(printf '%s' "$host_id" | tr -c 'a-zA-Z0-9_.-' '-')
 service_slug=$(printf '%s-%s' "$server_host" "$host_slug" | tr '.' '-')
-legacy_service_slug=$(printf '%s' "$server_host" | tr '.' '-')
 
 # Each server gets its own data dir and daemon instance, so one machine can
 # serve several bb servers and a full local bb install keeps ~/.bb to itself.
@@ -627,7 +628,11 @@ port_is_available() {
   ' "$1" >/dev/null 2>&1
 }
 
+# A reconnect can change the server address, so a daemon that still uses the
+# old address counts as this machine's daemon until a connection is required.
 daemon_status_matches() {
+  expected_server_url=$server_url
+  if [ "$reconnect" = yes ] && [ "$2" = no ]; then expected_server_url=; fi
   node -e '
     const [port, expectedHostId, expectedServerUrl, requireConnected] = process.argv.slice(1);
     const normalize = (value) => {
@@ -645,11 +650,11 @@ daemon_status_matches() {
         status &&
         typeof status === "object" &&
         status.hostId === expectedHostId &&
-        normalize(status.serverUrl) === normalize(expectedServerUrl) &&
+        (expectedServerUrl === "" || normalize(status.serverUrl) === normalize(expectedServerUrl)) &&
         (requireConnected !== "yes" || status.connected === true);
       process.exit(matches ? 0 : 1);
     })().catch(() => process.exit(1));
-  ' "$1" "$host_id" "$server_url" "$2" >/dev/null 2>&1
+  ' "$1" "$host_id" "$expected_server_url" "$2" >/dev/null 2>&1
 }
 
 wait_for_daemon_connection() {
@@ -729,11 +734,24 @@ package_file="$package_dir/bb-app.tgz"
 access_config="$package_dir/access.curl"
 : > "$access_config"
 chmod 600 "$access_config"
-if [ -n "$bootstrap_env" ]; then
-  BB_ENROLLMENT="$bootstrap_payload" node -e 'for (const [name,value] of Object.entries(JSON.parse(process.env.BB_ENROLLMENT).headers ?? {})) console.log("header = " + JSON.stringify(name + ": " + value))' > "$access_config"
-elif [ "$adopt" = yes ]; then
-  BB_ADOPTED_IDENTITY="$adopted_identity" node -e 'for (const [name,value] of Object.entries(JSON.parse(process.env.BB_ADOPTED_IDENTITY).headers)) console.log("header = " + JSON.stringify(name + ": " + value))' > "$access_config"
+if [ "$adopt" = yes ]; then
+  access_bundle=$adopted_identity
+else
+  access_bundle=$bootstrap_payload
 fi
+BB_ACCESS="$access_bundle" node -e '
+  const access = JSON.parse(process.env.BB_ACCESS);
+  const quote = JSON.stringify;
+  for (const [name, value] of Object.entries(access.headers ?? {})) {
+    console.log("header = " + quote(name + ": " + value));
+  }
+  if (access.serverKey) {
+    console.log("insecure");
+    console.log("pinnedpubkey = " + quote("sha256//" + access.serverKey));
+    console.log("max-redirs = 0");
+  }
+' > "$access_config"
+access_bundle=
 package_headers="$package_dir/headers"
 host_artifact_digest_file="$data_dir/host-artifact.sha256"
 installed_artifact_digest=
@@ -1186,14 +1204,20 @@ else
   escaped_bb_app_npm_prefix=$(systemd_escape "$bb_app_npm_prefix")
   escaped_server=$(systemd_escape "$server_url")
   escaped_data_dir=$(systemd_escape "$data_dir")
-  legacy_service_name="bb-host-daemon-$legacy_service_slug"
-  legacy_service_file="$service_dir/$legacy_service_name.service"
-  if [ -f "$legacy_service_file" ] && \
-     grep -F -- "--host-daemon-port \"$host_daemon_port\"" "$legacy_service_file" >/dev/null 2>&1 && \
-     grep -F -- "Environment=\"BB_DATA_DIR=$escaped_data_dir\"" "$legacy_service_file" >/dev/null 2>&1; then
-    systemctl "$systemd_scope" disable --now "$legacy_service_name.service" >/dev/null 2>&1 || true
-    rm -f "$legacy_service_file"
-  fi
+  for existing_service_file in "$service_dir"/bb-host-daemon-*.service; do
+    [ -f "$existing_service_file" ] || continue
+    [ "$existing_service_file" != "$service_file" ] || continue
+    if grep -F -- "Environment=\"BB_DATA_DIR=$escaped_data_dir\"" "$existing_service_file" >/dev/null 2>&1; then
+      existing_service_name=${existing_service_file##*/}
+      if ! systemctl "$systemd_scope" disable --now "$existing_service_name" >/dev/null 2>&1 && \
+         systemctl "$systemd_scope" is-active "$existing_service_name" >/dev/null 2>&1; then
+        fail_step "Could not stop this machine's earlier service, $existing_service_name."
+        detail "It still uses the old server address. Stop it, then run this command again. The unit file was kept at $existing_service_file." >&2
+        exit 1
+      fi
+      rm -f "$existing_service_file"
+    fi
+  done
   cat >"$service_file" <<EOF
 [Unit]
 Description=bb host daemon for $server_host

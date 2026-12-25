@@ -1,6 +1,7 @@
 import pRetry, { AbortError } from "p-retry";
 import { z } from "zod";
 import {
+  ENCRYPTION_REQUIRED_HEADER,
   HOST_DAEMON_PROTOCOL_VERSION,
   SERVER_MOVED_ERROR_CODE,
   serverMovedErrorDetailsSchema,
@@ -249,6 +250,7 @@ export interface ServerClient {
   }): Promise<HostDaemonInteractiveWithdrawResponse>;
 }
 
+export const ENCRYPTION_REQUIRED_CODE = "encryption_required";
 const INTERACTIVE_REQUEST_REGISTRATION_RETRIES = 5;
 
 export function usesSecureInternalFetchTransport(serverUrl: string): boolean {
@@ -376,6 +378,18 @@ export function createServerClient(
     action: string,
     response: Response,
   ): Promise<ServerResponseError> {
+    if (response.headers.has(ENCRYPTION_REQUIRED_HEADER)) {
+      await response.body?.cancel().catch(() => undefined);
+      return new ServerResponseError({
+        action,
+        bodyMessage:
+          "The server accepts only encrypted connections on the local network",
+        code: ENCRYPTION_REQUIRED_CODE,
+        retryable: true,
+        status: response.status,
+        statusText: response.statusText,
+      });
+    }
     const body = await readApiErrorResponseBody(response);
     return new ServerResponseError({
       action,

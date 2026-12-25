@@ -294,6 +294,7 @@ export class NotificationHub implements DbNotifier {
     string,
     {
       connectedAt: number;
+      encrypted: boolean;
       heardSinceLivenessCheck: boolean;
       hostId: string;
       leaseRenewedAt: number;
@@ -785,6 +786,7 @@ export class NotificationHub implements DbNotifier {
     const connectedAt = Date.now();
     this.daemonSessions.set(sessionId, {
       connectedAt,
+      encrypted: false,
       heardSinceLivenessCheck: true,
       hostId,
       leaseRenewedAt: connectedAt,
@@ -798,6 +800,17 @@ export class NotificationHub implements DbNotifier {
     this.daemonSessionIdsByHost.set(hostId, sessionId);
     this.resolveDaemonRegistrationWaiters(hostId);
     this.notifyHost(hostId, ["host-connected"]);
+  }
+
+  recordDaemonSessionEncryption(sessionId: string, encrypted: boolean): void {
+    const entry = this.daemonSessions.get(sessionId);
+    if (entry === undefined || entry.encrypted === encrypted) return;
+    entry.encrypted = encrypted;
+    this.notifyHost(entry.hostId, ["host-connected"]);
+  }
+
+  isDaemonSessionEncrypted(sessionId: string): boolean {
+    return this.daemonSessions.get(sessionId)?.encrypted === true;
   }
 
   unregisterDaemon(sessionId: string): void {

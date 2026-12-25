@@ -59,6 +59,7 @@ import type {
   RuntimeOpenBackgroundWork,
 } from "@bb/agent-runtime";
 import { createProtocolSelfUpdater } from "./protocol-self-update.js";
+import { createServerFetch } from "./server-fetch.js";
 import type { ServerRouteResolver } from "./server-routes.js";
 import {
   disposeParcelWatcherBackend,
@@ -340,6 +341,8 @@ export async function createHostDaemonApp(
 
   const routes = options.routes;
   const serverUrl = routes.anchorUrl;
+  const knownServers = () => routes.knownServers();
+  const fetchFn = options.fetchFn ?? createServerFetch(knownServers);
   const machineFacts =
     options.machineFacts ??
     createMachineFactsReader({
@@ -360,7 +363,7 @@ export async function createHostDaemonApp(
       return sessionState.value;
     },
     beforeInteractiveRequestRegistrationAttempt: flushThreadEvents,
-    fetchFn: options.fetchFn,
+    fetchFn,
   });
 
   function buildInteractiveInterruptKey(
@@ -594,7 +597,7 @@ export async function createHostDaemonApp(
   const connectTunnel = new ConnectTunnelClient({
     gate: () => routes.connectGate(),
     hostName: options.hostName,
-    fetchFn: options.fetchFn,
+    fetchFn,
     logger: options.logger,
     onIdentity: (identity) => {
       sendServerMessage({
@@ -879,12 +882,13 @@ export async function createHostDaemonApp(
     hostId: options.hostId,
     serverUrl,
     hostKey: options.hostKey,
-    serverHeaders: routes.anchorHeaders,
+    downloadTarget: () => routes.enrollmentTarget(),
     hostDaemonPort: options.localApiConfig?.port ?? null,
     autoUpdate: options.autoUpdate ?? false,
     supervised: options.supervised ?? false,
     logger: options.logger,
-    ...(options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }),
+    fetchFn,
+    knowsServerKey: () => knownServers().length > 0,
     isServerSessionOpen: () => sessionState.value !== null,
     getShellEnv: () => runtimeManager.getShellEnv(),
     emitProgress: (message) => {
@@ -963,7 +967,7 @@ export async function createHostDaemonApp(
     protocolSelfUpdater: createProtocolSelfUpdater({
       dataDir: options.dataDir,
       enabled: options.autoUpdate ?? false,
-      fetchFn: options.fetchFn,
+      fetchFn,
       logger: options.logger,
       downloadTarget: () => routes.guardedDownloadTarget(),
     }),

@@ -1,5 +1,4 @@
-import http from "node:http";
-import https from "node:https";
+import type http from "node:http";
 import { constants } from "node:zlib";
 import { WebSocket as NodeWebSocket, type PerMessageDeflateOptions } from "ws";
 
@@ -12,14 +11,8 @@ interface NodeWebSocketConstructor {
   new (address: string | URL, protocols?: string | string[]): object;
 }
 
-export function webSocketAgent(address: string | URL): http.Agent {
-  const { protocol } = new URL(address);
-  return protocol === "wss:" || protocol === "https:"
-    ? https.globalAgent
-    : http.globalAgent;
-}
-
 interface NodeWebSocketConstructorOptions {
+  agent: (url: string) => http.Agent;
   headers: (() => Record<string, string>) | undefined;
   onFrameWritten: () => void;
 }
@@ -27,11 +20,11 @@ interface NodeWebSocketConstructorOptions {
 export function createNodeWebSocketConstructor(
   options: NodeWebSocketConstructorOptions,
 ): NodeWebSocketConstructor {
-  const { headers, onFrameWritten } = options;
+  const { agent, headers, onFrameWritten } = options;
   return class EnvProxyWebSocket extends NodeWebSocket {
     constructor(address: string | URL, protocols?: string | string[]) {
       super(address, protocols, {
-        agent: webSocketAgent(address),
+        agent: agent(String(address)),
         headers: headers?.(),
         perMessageDeflate: SERVER_WEB_SOCKET_COMPRESSION,
       });

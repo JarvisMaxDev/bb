@@ -366,6 +366,8 @@ export async function writeSystemdUnit(args: {
 export interface FixtureArgs {
   env?: NodeJS.ProcessEnv;
   serverUrl?: string;
+  fetchFn?: ServerMoveServiceOptions["fetchFn"];
+  knowsServerKey?: boolean;
   autoUpdate?: boolean;
   supervised?: boolean;
   hostDaemonPort?: number | null;
@@ -409,7 +411,10 @@ export async function createFixture(args: FixtureArgs = {}) {
     hostId: "host-target",
     serverUrl: args.serverUrl ?? source.url,
     hostKey: HOST_KEY,
-    serverHeaders: { "x-test-access": "opaque" },
+    downloadTarget: () => ({
+      url: args.serverUrl ?? source.url,
+      headers: { "x-test-access": "opaque" },
+    }),
     hostDaemonPort:
       args.hostDaemonPort === undefined ? 38_887 : args.hostDaemonPort,
     autoUpdate: args.autoUpdate ?? false,
@@ -425,7 +430,8 @@ export async function createFixture(args: FixtureArgs = {}) {
       "daemon-bundle.mjs",
     ),
     logger,
-    fetchFn: fetch,
+    fetchFn: args.fetchFn ?? fetch,
+    knowsServerKey: () => args.knowsServerKey ?? false,
     now: Date.now,
     sleep: (ms) => sleep(ms),
     runCommand: async (command, commandArgs) => {

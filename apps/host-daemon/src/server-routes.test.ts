@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HostDaemonServerRoutes } from "@bb/host-daemon-contract";
+import { ServerKeyMismatchError } from "@bb/config/pinned-tls";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostDaemonLogger } from "./logger.js";
 import {
@@ -23,18 +24,21 @@ const SERVER_ROUTES: HostDaemonServerRoutes = {
       kind: "local-network",
       url: LAN,
       headers: {},
+      serverKey: null,
     },
     {
       providerId: "tailscale",
       kind: "private-overlay",
       url: TAILNET,
       headers: {},
+      serverKey: null,
     },
     {
       providerId: "connect",
       kind: "relay",
       url: RELAY,
       headers: { "x-bb-connect-machine": "bbcm_machine" },
+      serverKey: null,
     },
   ],
 };
@@ -83,6 +87,13 @@ function createNetwork(initial: Record<string, RouteBehavior>) {
   };
 }
 
+function learn(
+  resolver: ServerRouteResolver,
+  serverRoutes: HostDaemonServerRoutes,
+): void {
+  resolver.learn(serverRoutes, resolver.connection());
+}
+
 function createResolver(network: ReturnType<typeof createNetwork>) {
   const resolver = new ServerRouteResolver({
     anchorUrl: RELAY,
@@ -91,7 +102,7 @@ function createResolver(network: ReturnType<typeof createNetwork>) {
     logger: createLogger(),
     fetchFn: network.fetchFn,
   });
-  resolver.learn(SERVER_ROUTES);
+  learn(resolver, SERVER_ROUTES);
   return resolver;
 }
 
@@ -101,6 +112,228 @@ describe("ServerRouteResolver", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  describe("with server keys", () => {
+    const KEY = `${"A".repeat(43)}=`;
+    const OTHER_KEY = `${"B".repeat(42)}A=`;
+    const LAN_TLS = "https://192.168.1.5:38886";
+    const PUBLIC = "https://bb.example.com";
+
+    function lanRoute(url: string, serverKey: string | null) {
+      return {
+        providerId: "local-network",
+        kind: "local-network" as const,
+        url,
+        headers: {},
+        serverKey,
+      };
+    }
+
+    const offered = (serverKey: string): HostDaemonServerRoutes => ({
+      serverId: SERVER_ID,
+      routes: [lanRoute(LAN_TLS, serverKey), lanRoute(LAN, null)],
+    });
+
+    function resolverAt(
+      anchorUrl: string,
+      options: {
+        anchorServerKey?: string;
+        network?: ReturnType<typeof createNetwork>;
+      } = {},
+    ) {
+      const logger = createLogger();
+      const persist = vi.fn(async () => {});
+      const network = options.network ?? createNetwork({});
+      const resolver = new ServerRouteResolver({
+        anchorUrl,
+        anchorHeaders: {},
+        anchorServerKey: options.anchorServerKey,
+        persisted: null,
+        persist,
+        logger,
+        fetchFn: network.fetchFn,
+      });
+      const urls = () => resolver.candidates().map(({ url }) => url);
+      return { logger, persist, resolver, urls };
+    }
+
+    it("learns the key over HTTPS and then stops offering HTTP", async () => {
+      const network = createNetwork({
+        [LAN_TLS]: { answer: true },
+        [LAN]: { answer: true },
+        [PUBLIC]: { answer: true },
+      });
+      const { resolver, urls } = resolverAt(PUBLIC, { network });
+      learn(resolver, offered(KEY));
+      expect(urls()).toEqual([LAN_TLS, PUBLIC]);
+      expect(resolver.knownServers()).toEqual([
+        { serverKey: KEY, serverUrl: LAN_TLS },
+      ]);
+      const selected = resolver.select();
+      await vi.runAllTimersAsync();
+      expect((await selected).url).toBe(LAN_TLS);
+      expect(network.probes).not.toContain(LAN);
+    });
+
+    it("uses no HTTP route of any kind once it knows a key", () => {
+      const { resolver, urls } = resolverAt(PUBLIC);
+      learn(resolver, {
+        serverId: SERVER_ID,
+        routes: [
+          ...offered(KEY).routes,
+          {
+            ...lanRoute("http://100.64.0.5:38886", null),
+            kind: "private-overlay",
+          },
+        ],
+      });
+      expect(urls()).toEqual([LAN_TLS, PUBLIC]);
+    });
+
+    it("doesn't hand the connect credential to an HTTP address once it knows a key", () => {
+      const relay = (url: string) => ({
+        ...lanRoute(url, null),
+        kind: "relay" as const,
+        headers: { "x-bb-connect-machine": "bbcm_machine" },
+      });
+      const gate = (url: string, known: boolean) => {
+        const { resolver } = resolverAt(PUBLIC);
+        learn(resolver, {
+          serverId: SERVER_ID,
+          routes: [...(known ? offered(KEY).routes : []), relay(url)],
+        });
+        return resolver.connectGate()?.serverUrl ?? null;
+      };
+      expect(gate("http://192.0.2.7", false)).toBe("http://192.0.2.7");
+      expect(gate("http://192.0.2.7", true)).toBeNull();
+      expect(gate(RELAY, true)).toBe(RELAY);
+    });
+
+    it("sends downloads for a server move over an encrypted route when the enrollment address is HTTP", async () => {
+      const network = createNetwork({
+        [LAN]: { answer: false },
+        [PUBLIC]: { answer: true },
+      });
+      const { resolver } = resolverAt(LAN, { network });
+      const publicRoute = {
+        ...lanRoute(PUBLIC, null),
+        kind: "custom" as const,
+      };
+      learn(resolver, { serverId: SERVER_ID, routes: [publicRoute] });
+      expect(resolver.enrollmentTarget().url).toBe(LAN);
+      const selected = resolver.select();
+      await vi.runAllTimersAsync();
+      expect((await selected).url).toBe(PUBLIC);
+      resolver.learn(
+        {
+          serverId: SERVER_ID,
+          routes: [...offered(KEY).routes, publicRoute],
+        },
+        { serverKey: null, url: PUBLIC, verified: true },
+      );
+      expect(resolver.enrollmentTarget().url).toBe(PUBLIC);
+    });
+
+    it("doesn't accept a key that arrives over unencrypted HTTP", () => {
+      const { logger, resolver, urls } = resolverAt(LAN);
+      learn(resolver, offered(KEY));
+      expect(resolver.knownServers()).toEqual([]);
+      expect(urls()).toEqual([LAN]);
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining("Reconnect the machine"),
+      );
+    });
+
+    it("keeps to the key from the install command when the server offers another", () => {
+      const { logger, resolver, urls } = resolverAt(LAN_TLS, {
+        anchorServerKey: KEY,
+      });
+      learn(resolver, offered(OTHER_KEY));
+      expect(urls()).toEqual([LAN_TLS]);
+      expect(resolver.knownServers()).toEqual([
+        { serverKey: KEY, serverUrl: LAN_TLS },
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining("different server key"),
+      );
+    });
+
+    it("learns the key at the enrollment address first when only HTTP carried it", async () => {
+      const network = createNetwork({
+        [LAN]: { answer: true },
+        [PUBLIC]: { answer: true },
+      });
+      const { resolver, urls } = resolverAt(PUBLIC, { network });
+      learn(resolver, {
+        serverId: SERVER_ID,
+        routes: [lanRoute(LAN, null)],
+      });
+      const first = resolver.select();
+      await vi.runAllTimersAsync();
+      expect((await first).url).toBe(LAN);
+
+      learn(resolver, offered(KEY));
+      expect(resolver.knownServers()).toEqual([]);
+      expect(urls()).toEqual([PUBLIC, LAN]);
+      const second = resolver.select();
+      await vi.runAllTimersAsync();
+      expect((await second).url).toBe(PUBLIC);
+
+      learn(resolver, offered(KEY));
+      expect(urls()).toEqual([LAN_TLS, PUBLIC]);
+    });
+
+    it("judges a key by the connection that delivered it, not by the route left after it", async () => {
+      const network = createNetwork({
+        [LAN]: { answer: true },
+        [PUBLIC]: { answer: false },
+      });
+      const { resolver, urls } = resolverAt(PUBLIC, { network });
+      learn(resolver, { serverId: SERVER_ID, routes: [lanRoute(LAN, null)] });
+      const selected = resolver.select();
+      await vi.runAllTimersAsync();
+      expect((await selected).url).toBe(LAN);
+      const plainHttp = resolver.connection();
+
+      resolver.learn({ serverId: SERVER_ID, routes: [] }, plainHttp);
+      resolver.learn(offered(OTHER_KEY), plainHttp);
+
+      expect(resolver.knownServers()).toEqual([]);
+      expect(urls()).not.toContain(LAN_TLS);
+    });
+
+    it("doesn't fall back to HTTP when an unverified route offers another key", () => {
+      const { resolver, urls } = resolverAt(LAN_TLS, { anchorServerKey: KEY });
+      resolver.learn(offered(OTHER_KEY), {
+        serverKey: null,
+        url: PUBLIC,
+        verified: false,
+      });
+      expect(urls()).toEqual([LAN_TLS]);
+    });
+
+    it("reports each foreign key once and says how to reconnect", () => {
+      const { logger, resolver } = resolverAt(LAN_TLS, {
+        anchorServerKey: KEY,
+      });
+      const error = new TypeError("fetch failed", {
+        cause: new ServerKeyMismatchError({
+          address: { hostname: "192.168.1.5", port: 38886 },
+          expectedKey: KEY,
+          presentedKey: OTHER_KEY,
+        }),
+      });
+      expect(resolver.reportServerKeyMismatch(error)).not.toBeNull();
+      resolver.reportServerKeyMismatch(error);
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ presentedServerKey: OTHER_KEY }),
+        expect.stringContaining("Settings → Machines"),
+      );
+      expect(resolver.reportServerKeyMismatch(new Error("other"))).toBeNull();
+    });
   });
 
   it("matches the enrollment URL to its learned route and reports that route", () => {
@@ -126,10 +359,16 @@ describe("ServerRouteResolver", () => {
       logger: createLogger(),
       fetchFn: createNetwork({}).fetchFn,
     });
-    resolver.learn({
+    learn(resolver, {
       serverId: SERVER_ID,
       routes: [
-        { providerId: "direct", kind: "custom", url: anchorUrl, headers: {} },
+        {
+          providerId: "direct",
+          kind: "custom",
+          url: anchorUrl,
+          headers: {},
+          serverKey: null,
+        },
       ],
     });
     expect(resolver.active()).toEqual({
@@ -230,7 +469,7 @@ describe("ServerRouteResolver", () => {
       logger: createLogger(),
       fetchFn: network.fetchFn,
     });
-    resolver.learn({ serverId: SERVER_ID, routes: [] });
+    learn(resolver, { serverId: SERVER_ID, routes: [] });
     expect(await resolver.select()).toEqual({
       url: RELAY,
       headers: { "x-bb-connect-machine": "bbcm_machine" },
@@ -246,17 +485,24 @@ describe("ServerRouteResolver", () => {
     const resolver = new ServerRouteResolver({
       anchorUrl: RELAY,
       anchorHeaders: {},
-      persisted: { anchorUrl: RELAY, ...SERVER_ROUTES },
+      persisted: {
+        anchorUrl: RELAY,
+        ...SERVER_ROUTES,
+        verified: true,
+        keyUnverified: false,
+      },
       persist,
       logger: createLogger(),
       fetchFn: network.fetchFn,
     });
-    resolver.learn({ serverId: SERVER_ID, routes: [] });
+    learn(resolver, { serverId: SERVER_ID, routes: [] });
     await resolver.flushPersistence();
     expect(persist).toHaveBeenCalledWith({
       anchorUrl: RELAY,
       serverId: SERVER_ID,
       routes: [],
+      verified: true,
+      keyUnverified: false,
     });
     expect(resolver.candidates().map((route) => route.url)).toEqual([RELAY]);
   });
@@ -282,7 +528,7 @@ describe("ServerRouteResolver", () => {
       logger: createLogger(),
     });
     expect(lanOnly.guardedDownloadTarget()).toBeNull();
-    lanOnly.learn({
+    learn(lanOnly, {
       serverId: SERVER_ID,
       routes: [
         {
@@ -290,6 +536,7 @@ describe("ServerRouteResolver", () => {
           kind: "local-network",
           url: LAN,
           headers: {},
+          serverKey: null,
         },
       ],
     });
@@ -304,7 +551,7 @@ describe("ServerRouteResolver", () => {
       logger: createLogger(),
     });
     expect(resolver.connectGate()).toBeNull();
-    resolver.learn(SERVER_ROUTES);
+    learn(resolver, SERVER_ROUTES);
     expect(resolver.connectGate()).toEqual({
       serverUrl: RELAY,
       machineCredential: "bbcm_machine",
@@ -335,7 +582,7 @@ describe("persisted server routes", () => {
       persist: persistServerRoutes(dataDir),
       logger,
     });
-    first.learn(SERVER_ROUTES);
+    learn(first, SERVER_ROUTES);
     await first.flushPersistence();
 
     expect(await readFile(join(dataDir, "config.json"), "utf8")).toBe(config);
@@ -352,7 +599,7 @@ describe("persisted server routes", () => {
       RELAY,
     ]);
 
-    restarted.learn({ serverId: SERVER_ID, routes: [] });
+    learn(restarted, { serverId: SERVER_ID, routes: [] });
     await restarted.flushPersistence();
     expect(await readPersistedServerRoutes(dataDir, logger)).toBeNull();
   });
@@ -368,7 +615,12 @@ describe("persisted server routes", () => {
     const resolver = new ServerRouteResolver({
       anchorUrl: "https://other.getbb.app",
       anchorHeaders: {},
-      persisted: { anchorUrl: RELAY, ...SERVER_ROUTES },
+      persisted: {
+        anchorUrl: RELAY,
+        ...SERVER_ROUTES,
+        verified: true,
+        keyUnverified: false,
+      },
       logger: createLogger(),
     });
     expect(resolver.candidates().map((route) => route.url)).toEqual([

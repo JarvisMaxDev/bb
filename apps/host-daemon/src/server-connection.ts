@@ -33,13 +33,20 @@ import {
 import { isLikelySystemSuspensionDelay } from "@bb/process-utils";
 import { sliceUtf16Head } from "@bb/text-utils";
 import { normalizeCaughtError, runtimeErrorLogFields } from "./error-utils.js";
-import { ServerResponseError } from "./server-client.js";
+import {
+  ENCRYPTION_REQUIRED_CODE,
+  ServerResponseError,
+} from "./server-client.js";
 import {
   SessionSendQueue,
   sessionSendStreamKey,
 } from "./session-send-queue.js";
 import { StreamSendWindow } from "./stream-send-window.js";
-import { sameServerRoute } from "./server-routes.js";
+import { serverAgent } from "./server-fetch.js";
+import {
+  sameServerRoute,
+  type ServerRouteConnection,
+} from "./server-routes.js";
 
 export type { CreateReconnectingWebSocket } from "./server-connection-support.js";
 
@@ -151,6 +158,9 @@ export class ServerConnection {
   private sessionCloseHandler: SessionCloseHandler | undefined;
   private fatalConnectError: ServerResponseError | null = null;
   private protocolMismatchObserved = false;
+  private encryptionRequiredReported = false;
+  private unsafeServerError: Error | null = null;
+  private socketConnection: ServerRouteConnection;
   private sessionInvalidationInProgress = false;
   private readonly sendQueue = new SessionSendQueue<PendingSocketPayload>();
   private readonly streamWindow = new StreamSendWindow();
@@ -171,6 +181,7 @@ export class ServerConnection {
       options.createWebSocket ?? createDefaultReconnectingWebSocket;
     this.startupTimeoutMs =
       options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
+    this.socketConnection = options.routes.connection();
   }
 
   get sessionId(): string | null {
@@ -403,6 +414,7 @@ export class ServerConnection {
   private async openSession(): Promise<HostDaemonSessionOpenResponse> {
     this.fatalConnectError = null;
     const route = this.options.routes.active().route;
+    const connection = this.options.routes.connection();
     try {
       const session = await this.options.serverClient.openSession({
         hostId: this.options.hostId,
@@ -417,8 +429,10 @@ export class ServerConnection {
           this.options.getUndeliveredEventThreadIds?.() ?? [],
         loadedEnvironments: this.options.getLoadedEnvironments?.() ?? [],
       });
+      this.unsafeServerError = null;
+      this.encryptionRequiredReported = false;
       this.reportedRoute = route;
-      this.options.routes.learn(session.serverRoutes);
+      this.options.routes.learn(session.serverRoutes, connection);
       this.session = session;
       this.sequencer = new HostDaemonWsSequencer();
       this.sessionSocketOpened = false;
@@ -429,6 +443,7 @@ export class ServerConnection {
       );
       return session;
     } catch (error) {
+      this.reportUnsafeServer(error);
       if (
         error instanceof ServerResponseError &&
         error.serverMoved !== null &&
@@ -486,6 +501,27 @@ export class ServerConnection {
     }
   }
 
+  private reportUnsafeServer(error: unknown): void {
+    const mismatch = this.options.routes.reportServerKeyMismatch(error);
+    if (mismatch !== null) {
+      this.unsafeServerError = mismatch;
+      return;
+    }
+    if (
+      !(error instanceof ServerResponseError) ||
+      error.code !== ENCRYPTION_REQUIRED_CODE
+    ) {
+      return;
+    }
+    this.unsafeServerError = error;
+    if (this.encryptionRequiredReported) return;
+    this.encryptionRequiredReported = true;
+    this.options.logger.error(
+      { serverUrl: this.options.routes.active().url },
+      "The server accepts only encrypted connections on the local network, and this machine was added over HTTP. To encrypt its connection, open Settings → Machines in bb, choose this machine, then Reconnect, and run the command here. Or turn Allow unencrypted HTTP back on there.",
+    );
+  }
+
   private logFatalConnectError(error: ServerResponseError): void {
     const base = {
       hostId: this.options.hostId,
@@ -525,6 +561,8 @@ export class ServerConnection {
         return this.buildWebSocketUrl(session.sessionId, null);
       },
       {
+        agent: (url) =>
+          serverAgent(url, () => this.options.routes.knownServers()),
         minReconnectionDelay: DEFAULT_MIN_RECONNECTION_DELAY,
         maxReconnectionDelay: DEFAULT_MAX_RECONNECTION_DELAY,
         reconnectionDelayGrowFactor: DEFAULT_RECONNECTION_DELAY_GROW_FACTOR,
@@ -551,9 +589,10 @@ export class ServerConnection {
           return;
         }
         fail(
-          new Error(
-            `Server connection timed out after ${this.startupTimeoutMs}ms`,
-          ),
+          this.unsafeServerError ??
+            new Error(
+              `Server connection timed out after ${this.startupTimeoutMs}ms`,
+            ),
         );
       }, this.startupTimeoutMs);
 
@@ -669,6 +708,7 @@ export class ServerConnection {
       };
 
       websocket.onerror = (error) => {
+        this.reportUnsafeServer(error.error);
         if (hasOpened) {
           this.options.logger.warn({ err: error }, "WebSocket error");
           return;
@@ -909,7 +949,10 @@ export class ServerConnection {
     }
 
     if (message.data.type === "server-routes.replace") {
-      this.options.routes.learn(message.data.serverRoutes);
+      this.options.routes.learn(
+        message.data.serverRoutes,
+        this.socketConnection,
+      );
       return;
     }
 
@@ -1146,7 +1189,8 @@ export class ServerConnection {
     sessionId: string,
     resumeFrom: number | null,
   ): string {
-    const serverUrl = new URL(this.options.routes.active().url);
+    this.socketConnection = this.options.routes.connection();
+    const serverUrl = new URL(this.socketConnection.url);
     serverUrl.protocol = serverUrl.protocol === "https:" ? "wss:" : "ws:";
     serverUrl.pathname = "/internal/ws";
     serverUrl.searchParams.set("sessionId", sessionId);

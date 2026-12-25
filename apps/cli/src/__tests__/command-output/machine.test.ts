@@ -267,13 +267,38 @@ describe("bb machine command output", () => {
     });
     await runCommand(["machine", "reconnect", "laptop"], register);
     expect(reconnect).toHaveBeenCalledOnce();
-    expect(get).toHaveBeenCalledOnce();
+    expect(get).toHaveBeenCalledTimes(2);
     expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
       "Machine host-remote keeps its host ID. Run this command on the machine within 15 minutes:",
       "",
       "curl -fsSL reconnect | sh",
       "Machine host-remote reconnected successfully.",
     ]);
+  });
+
+  it("prints the PowerShell command to reconnect a Windows machine", async () => {
+    stubServerApi({
+      "v1.hosts.$get": vi.fn(async () => hosts),
+      "v1.hosts.:id.reconnect-commands.$post": vi.fn(async () => ({
+        command: "curl -fsSL reconnect | sh",
+        windowsCommand: "irm reconnect | iex",
+        windowsNotice: "Windows machines connect over unencrypted HTTP",
+        expiresAt: Date.now() + 60_000,
+        hostId: "host-remote",
+      })),
+      "v1.hosts.:id.$get": vi.fn(async () => ({
+        ...hosts[1]!,
+        os: { family: "windows" },
+        status: "connected" as const,
+      })),
+    });
+    await runCommand(["machine", "reconnect", "laptop"], register);
+    expect(collectLogPayloads(vi.mocked(console.log))).toContain(
+      "irm reconnect | iex",
+    );
+    expect(collectLogPayloads(vi.mocked(console.error))).toContain(
+      "Windows machines connect over unencrypted HTTP",
+    );
   });
 
   it("prints the manual enrollment command while following", async () => {

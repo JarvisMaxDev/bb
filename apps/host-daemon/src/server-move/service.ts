@@ -50,6 +50,7 @@ import {
 } from "../protocol-self-update.js";
 import type { FetchFn } from "../server-client.js";
 import type { ServerMovedNotice } from "../server-connection-support.js";
+import { usesPlainHttp } from "../server-fetch.js";
 import { downloadVerifiedFile } from "./download.js";
 import {
   expandHomePath,
@@ -93,6 +94,8 @@ import {
   normalizeMovedServerUrl,
   tryNormalizeMovedServerUrl,
   validateServerHeaders,
+  isServerIdentityError,
+  MovedServerNotVerifiedError,
 } from "./moved-server.js";
 import {
   npmPrefixBbAppRoot,
@@ -143,6 +146,8 @@ const PORT_RELEASE_POLL_INTERVAL_MS = 250;
 const ACTIVATION_SESSION_CLOSE_TIMEOUT_MS = 90_000;
 const SESSION_CLOSE_POLL_INTERVAL_MS = 250;
 const PROBE_TIMEOUT_MS = 10_000;
+const VERIFY_MOVED_SERVER_ATTEMPTS = 3;
+const VERIFY_MOVED_SERVER_RETRY_MS = 1_000;
 const PROGRESS_INTERVAL_MS = 1_000;
 const BB_APP_MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 const SERVER_DATABASE_PATHS = ["bb.db", "bb.db-wal", "bb.db-shm"] as const;
@@ -163,7 +168,7 @@ export interface ServerMoveServiceOptions {
   hostId: string;
   serverUrl: string;
   hostKey: string;
-  serverHeaders: Record<string, string>;
+  downloadTarget: () => { url: string; headers: Record<string, string> };
   hostDaemonPort: number | null;
   autoUpdate: boolean;
   supervised: boolean;
@@ -174,6 +179,7 @@ export interface ServerMoveServiceOptions {
   daemonEntryPath: string | null;
   logger: ServerMoveLogger;
   fetchFn: FetchFn;
+  knowsServerKey: () => boolean;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
   runCommand: ServerMoveCommandRunner;
@@ -395,6 +401,7 @@ export class ServerMoveService {
   async probe(
     command: CommandOf<"server_move.probe">,
   ): Promise<HostDaemonOnlineRpcResult<"server_move.probe">> {
+    const needsKey = this.needsVerifiedServer();
     try {
       const health = await readServerMoveHealth({
         fetchFn: this.options.fetchFn,
@@ -403,7 +410,12 @@ export class ServerMoveService {
         timeoutMs: PROBE_TIMEOUT_MS,
       });
       if (health?.moveId === command.moveId) {
-        return { reachable: true, message: null, state: health.state };
+        return {
+          reachable: true,
+          message: null,
+          state: health.state,
+          reconnectRequired: needsKey && usesPlainHttp(command.url),
+        };
       }
       return {
         reachable: false,
@@ -412,12 +424,14 @@ export class ServerMoveService {
             ? `${command.url} answered, but it is not the new bb server`
             : `${command.url} answered for a different server move`,
         state: null,
+        reconnectRequired: false,
       };
     } catch (error) {
       return {
         reachable: false,
         message: `Could not reach ${command.url}: ${errorMessage(error)}`,
         state: null,
+        reconnectRequired: needsKey && isServerIdentityError(error),
       };
     }
   }
@@ -861,6 +875,9 @@ export class ServerMoveService {
         "Ignoring a server address change while a server move is prepared on this machine",
       );
       return;
+    }
+    if (this.needsVerifiedServer()) {
+      await this.verifyMovedServer(serverUrl);
     }
     await this.switchToMovedServer(serverUrl, headers);
     this.switchedToMovedServer = true;
@@ -1459,11 +1476,12 @@ export class ServerMoveService {
   }): Promise<void> {
     this.emitProgress(args.moveId, args.step, `Downloading ${args.label}`);
     let lastProgressAt = this.options.now();
+    const target = this.options.downloadTarget();
     await downloadVerifiedFile({
       fetchFn: this.options.fetchFn,
-      url: new URL(args.downloadPath, this.options.serverUrl).toString(),
+      url: new URL(args.downloadPath, target.url).toString(),
       headers: {
-        ...this.options.serverHeaders,
+        ...target.headers,
         authorization: `Bearer ${this.options.hostKey}`,
       },
       destinationPath: args.destinationPath,
@@ -1593,6 +1611,44 @@ export class ServerMoveService {
       );
       await this.options.requestShutdown(`${reason}-restart-failed`, 1);
       return false;
+    }
+  }
+
+  private needsVerifiedServer(): boolean {
+    return !this.isLoopbackServerUrl() && this.options.knowsServerKey();
+  }
+
+  private async verifyMovedServer(serverUrl: string): Promise<void> {
+    if (usesPlainHttp(serverUrl)) {
+      throw new MovedServerNotVerifiedError(
+        serverUrl,
+        "the new address uses unencrypted HTTP",
+      );
+    }
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await readServerMoveHealth({
+          fetchFn: this.options.fetchFn,
+          serverUrl,
+          signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+          timeoutMs: PROBE_TIMEOUT_MS,
+        });
+        return;
+      } catch (error) {
+        if (isServerIdentityError(error)) {
+          throw new MovedServerNotVerifiedError(
+            serverUrl,
+            "this machine doesn't know the new server's key",
+          );
+        }
+        if (attempt === VERIFY_MOVED_SERVER_ATTEMPTS) {
+          throw new MovedServerNotVerifiedError(
+            serverUrl,
+            `it could not check the new server: ${errorMessage(error)}`,
+          );
+        }
+        await this.options.sleep(VERIFY_MOVED_SERVER_RETRY_MS);
+      }
     }
   }
 

@@ -134,6 +134,7 @@ export function EnrollmentCommandState() {
             command={{
               value: ENROLLMENT_COMMAND,
               windowsValue: WINDOWS_ENROLLMENT_COMMAND,
+              windowsNotice: null,
               expiresAt: issuedAt + 15 * 60_000,
               unavailable: false,
             }}
@@ -155,6 +156,7 @@ export function EnrollmentCommandState() {
             command={{
               value: ENROLLMENT_COMMAND,
               windowsValue: WINDOWS_ENROLLMENT_COMMAND,
+              windowsNotice: null,
               expiresAt: issuedAt + 40_000,
               unavailable: false,
             }}
@@ -176,6 +178,7 @@ export function EnrollmentCommandState() {
             command={{
               value: ENROLLMENT_COMMAND,
               windowsValue: WINDOWS_ENROLLMENT_COMMAND,
+              windowsNotice: null,
               expiresAt: issuedAt - 1_000,
               unavailable: false,
             }}
@@ -197,6 +200,7 @@ export function EnrollmentCommandState() {
             command={{
               value: ENROLLMENT_COMMAND,
               windowsValue: WINDOWS_ENROLLMENT_COMMAND,
+              windowsNotice: null,
               expiresAt: issuedAt + 15 * 60_000,
               unavailable: false,
             }}

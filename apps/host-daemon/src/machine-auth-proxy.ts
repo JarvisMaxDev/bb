@@ -7,6 +7,13 @@ import https from "node:https";
 import type { AddressInfo, Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { isLoopbackHostname } from "@bb/config/loopback";
+import { ServerHandshakeTimeoutError } from "@bb/config/pinned-tls";
+import {
+  findServerKeyMismatch,
+  serverAgent,
+  serverKeyForRequest,
+  type KnownServers,
+} from "./server-fetch.js";
 
 const LOOPBACK_HOST = "127.0.0.1";
 
@@ -16,22 +23,31 @@ export interface MachineAuthProxyTarget {
 }
 
 interface StartMachineAuthProxyOptions {
+  knownServers?: KnownServers;
   target: () => MachineAuthProxyTarget;
   port?: number;
 }
 
 interface ResolvedProxyTarget {
+  agent: http.Agent;
+  connectsReady: boolean;
   url: URL;
   headers: Record<string, string>;
 }
 
 function resolveProxyTarget(
-  target: MachineAuthProxyTarget,
+  options: StartMachineAuthProxyOptions,
 ): ResolvedProxyTarget | null {
-  const url = new URL(target.url);
-  return url.protocol === "http:" || url.protocol === "https:"
-    ? { url, headers: target.headers }
-    : null;
+  const { headers, url: serverUrl } = options.target();
+  const url = new URL(serverUrl);
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  const knownServers = options.knownServers ?? (() => []);
+  return {
+    agent: serverAgent(serverUrl, knownServers),
+    connectsReady: serverKeyForRequest(serverUrl, knownServers) !== null,
+    url,
+    headers,
+  };
 }
 
 export interface MachineAuthProxy {
@@ -65,7 +81,10 @@ export function signedMachineProxyTarget(args: {
   }
   return {
     url: args.target.url,
-    headers: { authorization: `Bearer ${args.hostKey}`, ...args.target.headers },
+    headers: {
+      authorization: `Bearer ${args.hostKey}`,
+      ...args.target.headers,
+    },
   };
 }
 
@@ -162,6 +181,7 @@ function openUpstreamRequest(
   const requestFn =
     target.url.protocol === "https:" ? https.request : http.request;
   return requestFn({
+    agent: target.agent,
     protocol: target.url.protocol,
     hostname: target.url.hostname,
     port: target.url.port,
@@ -181,7 +201,7 @@ function whenUpstreamReady(
   onReady: () => void,
 ): void {
   upstream.once("socket", (socket) => {
-    if (upstream.reusedSocket) {
+    if (upstream.reusedSocket || target.connectsReady) {
       onReady();
       return;
     }
@@ -200,10 +220,15 @@ function whenUpstreamReady(
   });
 }
 
-function shouldRetryUpstream(error: Error, attempt: number): boolean {
+function isUpstreamNotReady(error: Error): boolean {
   return (
-    error instanceof UpstreamNotReadyError && attempt < UPSTREAM_READY_ATTEMPTS
+    error instanceof UpstreamNotReadyError ||
+    error instanceof ServerHandshakeTimeoutError
   );
+}
+
+function shouldRetryUpstream(error: Error, attempt: number): boolean {
+  return isUpstreamNotReady(error) && attempt < UPSTREAM_READY_ATTEMPTS;
 }
 
 function proxyRequest(args: {
@@ -253,9 +278,19 @@ function proxyRequest(args: {
         args.response.destroy();
         return;
       }
-      args.response
-        .writeHead(error instanceof UpstreamNotReadyError ? 504 : 502)
-        .end();
+      const mismatch = findServerKeyMismatch(error);
+      if (mismatch !== null) {
+        args.response
+          .writeHead(502, { "content-type": "application/json" })
+          .end(
+            JSON.stringify({
+              code: "server_key_mismatch",
+              message: mismatch.message,
+            }),
+          );
+        return;
+      }
+      args.response.writeHead(isUpstreamNotReady(error) ? 504 : 502).end();
     });
     whenUpstreamReady(current, target, () => args.request.pipe(current));
   };
@@ -323,7 +358,7 @@ function proxyUpgrade(args: {
 export async function startMachineAuthProxy(
   options: StartMachineAuthProxyOptions,
 ): Promise<MachineAuthProxy> {
-  if (resolveProxyTarget(options.target()) === null) {
+  if (resolveProxyTarget(options) === null) {
     throw new Error(
       `Unsupported machine proxy server protocol: ${new URL(options.target().url).protocol}`,
     );
@@ -335,7 +370,7 @@ export async function startMachineAuthProxy(
       boundPort,
       request,
       response,
-      target: resolveProxyTarget(options.target()),
+      target: resolveProxyTarget(options),
     }),
   );
   server.on("connect", (_request, socket) => writeRejectedSocket(socket, 405));
@@ -345,7 +380,7 @@ export async function startMachineAuthProxy(
       clientSocket: socket,
       head,
       request,
-      target: resolveProxyTarget(options.target()),
+      target: resolveProxyTarget(options),
     }),
   );
   server.on("connection", (socket) => {

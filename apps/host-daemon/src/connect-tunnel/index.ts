@@ -17,7 +17,7 @@ import {
 } from "@bb/host-daemon-contract";
 import { connectPublicProtocol } from "@bb/connect-client";
 import type { HostDaemonLogger } from "../logger.js";
-import { webSocketAgent } from "../websocket-constructor.js";
+import { unpinnedAgent } from "../server-fetch.js";
 import type { ConnectGateTarget } from "../server-routes.js";
 
 const MACHINE_TUNNEL_HANDSHAKE_TIMEOUT_MS = 10_000;
@@ -134,7 +134,7 @@ export class ConnectTunnelClient {
       options.createWebSocket ??
       ((url, websocketOptions) =>
         new NodeWebSocket(url, {
-          agent: webSocketAgent(url),
+          agent: unpinnedAgent(url),
           headers: websocketOptions.headers,
         }));
     this.fetchFn = options.fetchFn ?? fetch;

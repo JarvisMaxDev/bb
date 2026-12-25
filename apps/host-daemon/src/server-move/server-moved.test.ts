@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeServerMovedFile } from "@bb/server-archive";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ServerMovedNotice } from "../server-connection-support.js";
 import {
   createFixture,
@@ -288,5 +288,98 @@ describe("ServerMoveService.handleServerMoved", () => {
     });
     expect(fixture.detachedRequests).toEqual([]);
     expect(fixture.shutdownRequests).toEqual([["server-moved", 0]]);
+  });
+
+  describe("on a machine that knows the old server's key", () => {
+    const connection = {
+      serverUrl: "https://192.0.2.1:38886",
+      serverKey: "old-server-key",
+      serverHeaders: { "x-test-access": "opaque" },
+    };
+
+    async function moveTo(
+      serverUrl: string,
+      fetchFn: () => Promise<Response>,
+      knowsServerKey = true,
+    ) {
+      const fixture = await createFixture({
+        serverUrl: connection.serverUrl,
+        fetchFn,
+        knowsServerKey,
+      });
+      const configPath = join(fixture.dataDir, "config.json");
+      await writeFile(configPath, JSON.stringify(connection));
+      const result = await fixture.service
+        .handleServerMoved({ source: "message", serverUrl, headers: {} })
+        .then(
+          () => null,
+          (error: unknown) => String(error),
+        );
+      return { config: await readJson(configPath), fixture, result };
+    }
+
+    it("refuses an address with unencrypted HTTP and says how to reconnect", async () => {
+      const fetchFn = vi.fn(async () => Response.json({ ok: true }));
+      const { config, fixture, result } = await moveTo(
+        "http://192.0.2.2:38886",
+        fetchFn,
+      );
+      expect(result).toMatch(
+        /unencrypted HTTP.*Settings → Machines.*Reconnect/u,
+      );
+      expect(fetchFn).not.toHaveBeenCalled();
+      expect(config).toEqual(connection);
+      expect(fixture.shutdownRequests).toEqual([]);
+    });
+
+    it("refuses a server whose certificate it can't verify", async () => {
+      const { config, fixture, result } = await moveTo(
+        "https://192.0.2.2:38886",
+        async () => {
+          throw new TypeError("fetch failed", {
+            cause: Object.assign(new Error("self-signed certificate"), {
+              code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+            }),
+          });
+        },
+      );
+      expect(result).toMatch(/doesn't know the new server's key.*Reconnect/u);
+      expect(config).toEqual(connection);
+      expect(fixture.shutdownRequests).toEqual([]);
+    });
+
+    it("switches to a verified HTTPS address and forgets the old key", async () => {
+      const { config, fixture, result } = await moveTo(
+        "https://bb.example.test",
+        async () => Response.json({ ok: true }),
+      );
+      expect(result).toBeNull();
+      expect(config).toEqual({ serverUrl: "https://bb.example.test" });
+      expect(fixture.shutdownRequests).toEqual([["server-moved", 0]]);
+    });
+
+    it("tries again when the new server can't be reached at first", async () => {
+      const fetchFn = vi
+        .fn(async () => Response.json({ ok: true }))
+        .mockRejectedValueOnce(new TypeError("fetch failed"));
+      const { config, result } = await moveTo(
+        "https://bb.example.test",
+        fetchFn,
+      );
+      expect(result).toBeNull();
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      expect(config).toEqual({ serverUrl: "https://bb.example.test" });
+    });
+
+    it("keeps its address and says how to reconnect when the new server stays unreachable", async () => {
+      const { config, result } = await moveTo(
+        "https://bb.example.test",
+        async () => {
+          throw new TypeError("fetch failed");
+        },
+      );
+      expect(result).toMatch(/fetch failed.*Reconnect/u);
+      expect(config).toEqual(connection);
+    });
   });
 });

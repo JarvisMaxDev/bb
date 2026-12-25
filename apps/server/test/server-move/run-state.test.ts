@@ -288,7 +288,12 @@ describe("server move boot reconciliation", () => {
         hostId: OLD,
         handle: (request) =>
           request.command.type === "server_move.probe"
-            ? ok({ reachable: true, message: null, state: destination.state })
+            ? ok({
+                reachable: true,
+                message: null,
+                state: destination.state,
+                reconnectRequired: false,
+              })
             : targetReply(request),
       });
       registerFakeDaemon(harness, {

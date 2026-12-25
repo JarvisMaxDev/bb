@@ -1,5 +1,6 @@
 import http from "node:http";
 import type { Socket } from "node:net";
+import { unpinnedAgent } from "./server-fetch.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type RawData } from "ws";
 import {
@@ -57,6 +58,7 @@ async function startCompressingServer() {
 
 function connect(url: string): Promise<ReconnectingWebSocketLike> {
   const socket = createDefaultReconnectingWebSocket(async () => url, {
+    agent: unpinnedAgent,
     minReconnectionDelay: DEFAULT_MIN_RECONNECTION_DELAY,
     maxReconnectionDelay: DEFAULT_MAX_RECONNECTION_DELAY,
     reconnectionDelayGrowFactor: DEFAULT_RECONNECTION_DELAY_GROW_FACTOR,

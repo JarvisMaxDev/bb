@@ -98,7 +98,12 @@ function probeReply(
   request: HostDaemonOnlineRpcRequestMessage,
 ): FakeDaemonReply {
   if (request.command.type === "server_move.probe") {
-    return ok({ reachable: true, message: null, state: "pending" });
+    return ok({
+      reachable: true,
+      message: null,
+      state: "pending",
+      reconnectRequired: false,
+    });
   }
   if (request.command.type === "server_move.inspect") {
     return ok(inspectResult());
@@ -721,7 +726,12 @@ describe("server move coordinator", () => {
       configure: () => targetReply,
       workerProbe: (request: HostDaemonOnlineRpcRequestMessage) =>
         request.command.type === "server_move.probe"
-          ? ok({ reachable: false, message: "connection refused", state: null })
+          ? ok({
+              reachable: false,
+              message: "connection refused",
+              state: null,
+              reconnectRequired: false,
+            })
           : probeReply(request),
       pluginSuspends: 1,
     },
@@ -1166,6 +1176,39 @@ describe("server move coordinator", () => {
       lostReply.resolve(ok({ ok: true }));
     }));
 
+  it("moves without a machine that can't check the new server's key, and names it", () =>
+    withTestHarness(async (harness) => {
+      seedTopology(harness);
+      await writeConfig(harness, { config: { BB_LOG_LEVEL: "info" } });
+      const { environment, events, retired } =
+        createTestServerMoveEnvironment(harness);
+      const coordinator = createServerMoveCoordinator(environment);
+      registerFakeDaemon(harness, { events, hostId: OLD, handle: probeReply });
+      registerFakeDaemon(harness, {
+        events,
+        hostId: WORKER,
+        handle: (request) =>
+          request.command.type === "server_move.probe"
+            ? ok({
+                reachable: false,
+                message: "self-signed certificate",
+                state: null,
+                reconnectRequired: true,
+              })
+            : probeReply(request),
+      });
+      registerFakeDaemon(harness, { events, hostId: NEW, handle: targetReply });
+      await coordinator.start(START_DIRECT);
+      await retired;
+      const status = coordinator.getStatus();
+      expect(status).toMatchObject({ state: "completed", error: null });
+      expect(
+        status?.steps.find((step) => step.id === "verify-address")?.message,
+      ).toBe(
+        `1 machine reached ${DIRECT_URL}. Reconnect in Settings → Machines after the move, because it can't check the new server's key: Worker`,
+      );
+    }));
+
   it("keeps a direct move frozen in recovery_required when activation is unconfirmed, then finishes once the destination is ready", () =>
     withTestHarness(async (harness) => {
       seedTopology(harness);
@@ -1181,7 +1224,12 @@ describe("server move coordinator", () => {
         hostId: OLD,
         handle: (request) =>
           request.command.type === "server_move.probe"
-            ? ok({ reachable: true, message: null, state: destination.state })
+            ? ok({
+                reachable: true,
+                message: null,
+                state: destination.state,
+                reconnectRequired: false,
+              })
             : probeReply(request),
       });
       registerFakeDaemon(harness, {
@@ -1296,6 +1344,7 @@ describe("server move coordinator", () => {
                 reachable: false,
                 message: `${CONNECT_URL} answered for a different server move`,
                 state: null,
+                reconnectRequired: false,
               })
             : probeReply(request),
       });
@@ -1379,7 +1428,12 @@ describe("server move coordinator", () => {
         hostId: OLD,
         handle: (request) =>
           request.command.type === "server_move.probe"
-            ? ok({ reachable: true, message: null, state: destination.state })
+            ? ok({
+                reachable: true,
+                message: null,
+                state: destination.state,
+                reconnectRequired: false,
+              })
             : probeReply(request),
       });
       registerFakeDaemon(harness, {

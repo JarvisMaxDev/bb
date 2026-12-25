@@ -152,7 +152,7 @@ export function createDaemonSocketEvents(
   deps: WorkSessionDeps &
     Pick<AppDeps, "hub" | "logger" | "sharedPorts" | "terminalSessions"> &
     LoggedPendingInteractionWorkSessionDeps,
-  target: DaemonSocketTarget,
+  target: DaemonSocketTarget & { encrypted: boolean },
   plugins?: Pick<
     PluginService,
     "handleHostSignal" | "handleHostWorkerExit" | "handleHostWorkerOutput"
@@ -165,6 +165,10 @@ export function createDaemonSocketEvents(
       if (target.kind === "open") {
         channel = new DaemonChannel(socket);
         onDaemonSocketOpen(deps, { ...target, socket: channel });
+        deps.hub.recordDaemonSessionEncryption(
+          target.sessionId,
+          target.encrypted,
+        );
         return;
       }
       if (
@@ -185,6 +189,10 @@ export function createDaemonSocketEvents(
       channel = target.channel;
       channel.resume(socket, target.resumeFrom);
       onDaemonSocketResumed(deps, target);
+      deps.hub.recordDaemonSessionEncryption(
+        target.sessionId,
+        target.encrypted,
+      );
     },
     onMessage: (socket, raw) => {
       const received = channel?.receive(socket, raw);

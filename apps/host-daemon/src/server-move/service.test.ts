@@ -9,6 +9,7 @@ import {
   writeServerMovedFile,
 } from "@bb/server-archive";
 import { describe, expect, it } from "vitest";
+import { UnencryptedServerError } from "../server-fetch.js";
 import { hasExited } from "@bb/test-helpers";
 import { writeIncomingMoveState } from "./move-state.js";
 import {
@@ -868,7 +869,12 @@ describe("ServerMoveService.inspect and probe", () => {
         url,
         moveId: MOVE_ID,
       }),
-    ).resolves.toEqual({ reachable: true, message: null, state: "pending" });
+    ).resolves.toEqual({
+      reachable: true,
+      message: null,
+      state: "pending",
+      reconnectRequired: false,
+    });
     health.state = "ready";
     await expect(
       fixture.service.probe({
@@ -876,7 +882,12 @@ describe("ServerMoveService.inspect and probe", () => {
         url,
         moveId: MOVE_ID,
       }),
-    ).resolves.toEqual({ reachable: true, message: null, state: "ready" });
+    ).resolves.toEqual({
+      reachable: true,
+      message: null,
+      state: "ready",
+      reconnectRequired: false,
+    });
     await expect(
       fixture.service.probe({
         type: "server_move.probe",
@@ -887,6 +898,7 @@ describe("ServerMoveService.inspect and probe", () => {
       reachable: false,
       message: `${url} answered for a different server move`,
       state: null,
+      reconnectRequired: false,
     });
     const unreachable = await fixture.service.probe({
       type: "server_move.probe",
@@ -898,5 +910,69 @@ describe("ServerMoveService.inspect and probe", () => {
     expect(unreachable.message).toContain(
       `Could not reach http://127.0.0.1:${closedPort}`,
     );
+  });
+
+  it("reports that a machine with a pinned key has to be reconnected", async () => {
+    const certificateError = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("self-signed certificate"), {
+        code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+      }),
+    });
+    const probe = async (args: {
+      serverUrl: string;
+      url: string;
+      answer: () => Promise<Response>;
+    }) => {
+      const fixture = await createFixture({
+        serverUrl: args.serverUrl,
+        fetchFn: args.answer,
+        knowsServerKey: true,
+      });
+      const { reachable, reconnectRequired } = await fixture.service.probe({
+        type: "server_move.probe",
+        url: args.url,
+        moveId: MOVE_ID,
+      });
+      return { reachable, reconnectRequired };
+    };
+    const answer = async () =>
+      Response.json({
+        ok: true,
+        serverMove: { state: "pending", moveId: MOVE_ID },
+      });
+    const refuse = async () => {
+      throw certificateError;
+    };
+    const pinned = "https://192.0.2.1:38886";
+    await expect(
+      probe({ serverUrl: pinned, url: "http://192.0.2.2:38886", answer }),
+    ).resolves.toEqual({ reachable: true, reconnectRequired: true });
+    await expect(
+      probe({
+        serverUrl: pinned,
+        url: "https://192.0.2.2:38886",
+        answer: refuse,
+      }),
+    ).resolves.toEqual({ reachable: false, reconnectRequired: true });
+    const pinnedOverHttp = "http://192.0.2.1:38886";
+    await expect(
+      probe({
+        serverUrl: pinned,
+        url: pinnedOverHttp,
+        answer: async () => {
+          throw new UnencryptedServerError(pinnedOverHttp);
+        },
+      }),
+    ).resolves.toEqual({ reachable: false, reconnectRequired: true });
+    await expect(
+      probe({ serverUrl: pinned, url: "https://bb.example.test", answer }),
+    ).resolves.toEqual({ reachable: true, reconnectRequired: false });
+    await expect(
+      probe({
+        serverUrl: "http://127.0.0.1:38886",
+        url: "http://192.0.2.2:38886",
+        answer,
+      }),
+    ).resolves.toEqual({ reachable: true, reconnectRequired: false });
   });
 });

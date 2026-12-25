@@ -155,6 +155,7 @@ export const serverMoveResultSchemas = {
       reachable: z.boolean(),
       message: z.string().nullable(),
       state: serverMoveHealthStateSchema.nullable(),
+      reconnectRequired: z.boolean(),
     })
     .strict(),
   "server_move.prepare": z

@@ -2,14 +2,21 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { localNetworkState } from "../server-routes/local-network.js";
 import {
   enrolledInstallerScript,
+  enrollmentCommands,
   enrolledWindowsInstallerScript,
   manualEnrollmentCommand,
   manualEnrollmentPowerShellCommand,
 } from "./manual-enrollment-command.js";
 import type { EnrollmentBootstrap } from "./enrollments.js";
+
+vi.mock("../server-routes/local-network.js", () => ({
+  localNetworkState: vi.fn(() => ({ urls: [] })),
+}));
+afterEach(() => vi.mocked(localNetworkState).mockReset());
 
 const bootstrap: EnrollmentBootstrap = {
   hostId: "host_test",
@@ -98,4 +105,41 @@ it("prints the server's enrollment error and stops before running the installer"
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+it("pins the server key in the installer download and never follows a redirect", () => {
+  const command = manualEnrollmentCommand({
+    ...bootstrap,
+    serverKey: "server-key=",
+    serverUrl: "https://192.0.2.1:38886",
+  });
+  expect(command).toBe(
+    "curl -sS --no-location --fail-with-body --insecure --pinnedpubkey 'sha256//server-key=' -H 'X-BB-Enrollment: short-lived-code' 'https://192.0.2.1:38886/install.sh' | sh",
+  );
+});
+
+it("gives Windows the unencrypted address with a warning, or none when HTTP is off", () => {
+  const encrypted = {
+    ...bootstrap,
+    serverKey: "server-key=",
+    serverUrl: "https://192.0.2.1:38886",
+  };
+  const withUrls = (urls: string[]) =>
+    vi.mocked(localNetworkState).mockReturnValue({
+      ...vi.mocked(localNetworkState)(),
+      urls,
+    });
+  withUrls(["http://192.0.2.1:38886"]);
+  expect(enrollmentCommands(encrypted)).toMatchObject({
+    windowsCommand: expect.stringContaining(
+      "'http://192.0.2.1:38886/install.ps1'",
+    ),
+    windowsNotice: expect.stringContaining("unencrypted HTTP"),
+  });
+  withUrls([]);
+  expect(enrollmentCommands(encrypted)).toMatchObject({
+    windowsCommand: null,
+    windowsNotice: expect.stringContaining("can't use encrypted connections"),
+  });
+  expect(enrollmentCommands(bootstrap).windowsNotice).toBeNull();
 });

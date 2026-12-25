@@ -1,5 +1,6 @@
 import { joinHostPathSegments } from "../services/lib/host-path.js";
 import { serverAccess } from "../services/machines/server-access.js";
+import { canEncryptMachineConnection } from "@bb/domain";
 import {
   getLatestSessionForHost,
   getNonDestroyedHost,
@@ -44,6 +45,7 @@ import {
   getRemovedHost,
   requireNonDestroyedHostWithStatus,
   requirePublicStandardProject,
+  toHostWithStatus,
 } from "../services/lib/entity-lookup.js";
 import {
   assertUsableHostId,
@@ -236,13 +238,17 @@ export function registerHostRoutes(
         "machine_reconnect_unavailable",
         "Only active machines other than the server's own can be reconnected",
       );
-    if (deps.hub.hasDaemonForHost(hostId))
+    const connected = deps.hub.hasDaemonForHost(hostId);
+    if (connected && !canEncryptMachineConnection(toHostWithStatus(deps, host)))
       throw new ApiError(
         409,
         "machine_reconnect_not_needed",
         "Machine is connected and doesn't need reconnecting",
       );
-    return context.json(await prepareReconnect(deps, hostId), 201);
+    return context.json(
+      await prepareReconnect(deps, hostId, { encrypting: connected }),
+      201,
+    );
   });
 
   patch(routes.update, (context, payload) => {

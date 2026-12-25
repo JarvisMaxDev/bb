@@ -10,7 +10,7 @@ import {
   hasEnabledAuthApiKeyForHost,
   type DbConnection,
 } from "@bb/db";
-import type { ServerAccessGrant } from "@get-bb/plugin-sdk";
+import type { MachineServerAccessGrant } from "./server-access.js";
 import {
   DAEMON_ENROLL_CONFIG_ID,
   DAEMON_HOST_CONFIG_ID,
@@ -21,7 +21,8 @@ import { runSerialized } from "../lib/async-deduper.js";
 export interface EnrollmentBootstrap {
   hostId: string;
   serverUrl: string;
-  headers?: ServerAccessGrant["headers"];
+  serverKey?: string;
+  headers?: Record<string, string>;
   credential: string;
   expiresAt: number;
   reconnect?: true;
@@ -58,7 +59,7 @@ interface EnrollmentServiceDependencies {
       key: string;
       hostId: string;
       signal: AbortSignal;
-    }): Promise<ServerAccessGrant>;
+    }): Promise<MachineServerAccessGrant>;
   };
   isConnected(hostId: string): boolean;
 }
@@ -172,6 +173,9 @@ export function createMachineEnrollmentService(
             bootstrap: {
               hostId: host.id,
               serverUrl: grant.serverUrl,
+              ...(grant.serverKey === undefined
+                ? {}
+                : { serverKey: grant.serverKey }),
               ...(grant.headers === undefined
                 ? {}
                 : { headers: grant.headers }),
@@ -238,9 +242,7 @@ export function createMachineEnrollmentService(
     )
       return null;
     const bootstrap = entry.bootstrap;
-    if (
-      !(await hasUnusedEnrollmentCredential(host.id, bootstrap.credential))
-    )
+    if (!(await hasUnusedEnrollmentCredential(host.id, bootstrap.credential)))
       return null;
     if (pending.get(request.hostId) !== entry) return null;
     return bootstrap;

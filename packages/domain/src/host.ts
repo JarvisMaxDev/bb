@@ -41,6 +41,7 @@ export const hostServerRouteSchema = z.object({
   providerId: z.string().min(1),
   kind: serverRouteKindSchema,
   displayName: z.string().min(1),
+  plainHttp: z.boolean(),
 });
 export type HostServerRoute = z.infer<typeof hostServerRouteSchema>;
 
@@ -70,3 +71,9 @@ export const hostSchema = z.object({
   updatedAt: z.number(),
 });
 export type Host = z.infer<typeof hostSchema>;
+
+export function canEncryptMachineConnection(
+  host: Pick<Host, "os" | "route">,
+): boolean {
+  return host.route?.plainHttp === true && host.os?.family !== "windows";
+}

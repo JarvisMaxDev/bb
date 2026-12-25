@@ -310,6 +310,17 @@ function moveFromRunFile(run: ServerMoveRunFile): MoveRun {
   };
 }
 
+function describeVerifiedAddress(
+  serverUrl: string,
+  switching: number,
+  needReconnect: readonly string[],
+): string {
+  const reached = `${switching === 1 ? "1 machine" : `${switching} machines`} reached ${serverUrl}`;
+  return needReconnect.length === 0
+    ? reached
+    : `${reached}. Reconnect in Settings → Machines after the move, because ${needReconnect.length === 1 ? "it can't" : "they can't"} check the new server's key: ${needReconnect.join(", ")}`;
+}
+
 export function createServerMoveCoordinator(
   environment: ServerMoveEnvironment,
 ): ServerMoveCoordinator {
@@ -739,6 +750,7 @@ export function createServerMoveCoordinator(
       (host) =>
         host.type === "persistent" && host.id !== move.status.targetHostId,
     );
+    const needReconnect: string[] = [];
     const failures = await untilCancelled(
       move,
       Promise.all(
@@ -753,6 +765,10 @@ export function createServerMoveCoordinator(
                 moveId: move.status.moveId,
               },
             });
+            if (probe.reconnectRequired) {
+              needReconnect.push(host.name);
+              return null;
+            }
             return probe.reachable
               ? null
               : `${host.name}: ${probe.message ?? "unreachable"}`;
@@ -774,7 +790,11 @@ export function createServerMoveCoordinator(
       move,
       "verify-address",
       "done",
-      `${hosts.length === 1 ? "1 machine" : `${hosts.length} machines`} reached ${serverUrl}`,
+      describeVerifiedAddress(
+        serverUrl,
+        hosts.length - needReconnect.length,
+        needReconnect.sort(),
+      ),
     );
   }
 

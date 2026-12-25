@@ -1,10 +1,7 @@
 import { validatePluginMachineProviderDeclaration } from "@get-bb/plugin-sdk/internal/host-policy";
 import type { MachineEnrollments } from "./enrollments.js";
 import type { MachineEnrollmentService } from "./machine-services.js";
-import {
-  manualEnrollmentCommand,
-  manualEnrollmentPowerShellCommand,
-} from "./manual-enrollment-command.js";
+import { enrollmentCommands } from "./manual-enrollment-command.js";
 import type {
   PluginMachineProviderBridge,
   PluginMachineProviderRecord,
@@ -95,7 +92,8 @@ export async function manualHostCommand(
   hostId: string,
 ): Promise<{
   command: string;
-  windowsCommand: string;
+  windowsCommand: string | null;
+  windowsNotice: string | null;
   expiresAt: number;
 } | null> {
   const bootstrap = await enrollments.pendingBootstrapForHost({
@@ -105,8 +103,7 @@ export async function manualHostCommand(
   return bootstrap === null
     ? null
     : {
-        command: manualEnrollmentCommand(bootstrap),
-        windowsCommand: manualEnrollmentPowerShellCommand(bootstrap),
+        ...enrollmentCommands(bootstrap),
         expiresAt: bootstrap.expiresAt,
       };
 }

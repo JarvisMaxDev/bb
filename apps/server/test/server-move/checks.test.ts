@@ -8,6 +8,7 @@ import {
   upsertHost,
   upsertInstalledPlugin,
   upsertPluginSchedule,
+  hostDaemonSessions,
 } from "@bb/db";
 import type { ServerMoveInspectResult } from "@bb/host-daemon-contract";
 import {
@@ -15,7 +16,13 @@ import {
   writeLastServerMoveFile,
 } from "@bb/server-archive";
 import type { ServerMoveCheckRequest } from "@bb/server-contract";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import {
+  LocalNetworkAccess,
+  setLocalNetworkAccess,
+} from "../../src/services/server-routes/local-network.js";
+import { createTestServerIdentity } from "../helpers/server-identity.js";
 import {
   runServerMoveCheck,
   validateDirectServerUrl,
@@ -34,6 +41,7 @@ import {
   seedHost,
   seedPrimaryHost,
   seedProjectWithSource,
+  seedSession,
   seedThread,
 } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
@@ -141,6 +149,8 @@ function pathPlugin(
 function itemIds(items: readonly { id: string; severity: string }[]) {
   return items.map((item) => `${item.severity}:${item.id}`).sort();
 }
+
+afterEach(() => setLocalNetworkAccess(null));
 
 describe("server move checks", () => {
   it("blocks missing, busy, temporary, offline, and inactive targets without inspecting them", () =>
@@ -410,6 +420,74 @@ describe("server move checks", () => {
         result.response.items.find((item) => item.id === "offline-machines")
           ?.detail,
       ).toContain("Studio");
+    }));
+
+  it("names the machines with an encrypted connection that have to be reconnected", () =>
+    withTestHarness(async (harness) => {
+      seedHost(harness.deps, { id: OLD, name: "Laptop" });
+      seedPrimaryHost(harness.deps, OLD);
+      seedHost(harness.deps, { id: NEW, name: "Desktop" });
+      registerInspectingDaemon(harness, NEW, inspectResult());
+      for (const [id, name, encrypted] of [
+        ["host-pinned", "Studio", true],
+        ["host-plain", "Attic", false],
+      ] as const) {
+        seedHost(harness.deps, { id, name });
+        registerInspectingDaemon(harness, id, inspectResult());
+        harness.hub.recordDaemonSessionEncryption(
+          harness.hub.getDaemonSessionIdForHost(id) ?? "",
+          encrypted,
+        );
+      }
+      const reconnectDetail = async (serverUrl: string) =>
+        (
+          await runServerMoveCheck(checkEnvironment(harness), {
+            moveInProgress: false,
+            request: request({ serverUrl }),
+          })
+        ).response.items.find((item) => item.id === "machines-need-reconnect")
+          ?.detail;
+      const detail = await reconnectDetail("http://192.0.2.7:38886");
+      expect(detail).toContain("Studio");
+      expect(detail).not.toContain("Attic");
+      const stored = seedSession(harness.deps, "host-plain");
+      harness.db
+        .update(hostDaemonSessions)
+        .set({
+          routeProviderId: "tailscale",
+          routeKind: "private-overlay",
+        })
+        .where(eq(hostDaemonSessions.id, stored.id))
+        .run();
+      expect(await reconnectDetail("http://192.0.2.7:38886")).not.toContain(
+        "Attic",
+      );
+      setLocalNetworkAccess(
+        new LocalNetworkAccess({
+          bindHost: "0.0.0.0",
+          port: 38886,
+          logger: { info: () => {}, warn: () => {} },
+          identity: await createTestServerIdentity(),
+          isPlainHttpAllowed: () => true,
+          isEnabled: () => true,
+          readInterfaces: () => ({
+            en0: [
+              {
+                address: "192.168.1.5",
+                netmask: "255.255.255.0",
+                family: "IPv4",
+                mac: "00:00:00:00:00:00",
+                internal: false,
+                cidr: "192.168.1.5/24",
+              },
+            ],
+          }),
+        }),
+      );
+      expect(await reconnectDetail("http://192.0.2.7:38886")).toContain(
+        "Attic",
+      );
+      expect(await reconnectDetail(DIRECT_URL)).toBeUndefined();
     }));
 
   it("offers the full bb-app artifact to an out-of-date target and blocks without one", () =>

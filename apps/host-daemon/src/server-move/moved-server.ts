@@ -1,6 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ExpectedCommandDispatchError } from "../command-dispatch-support.js";
+import {
+  findServerKeyMismatch,
+  UnencryptedServerError,
+} from "../server-fetch.js";
 
 const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/u;
 const HEADER_VALUE_FORBIDDEN_PATTERN = /[\u0000-\u0008\u000a-\u001f\u007f]/u;
@@ -8,6 +12,52 @@ const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 const INSTALL_DAEMON_PID_FILE_NAME = "install-daemon.pid";
 
 export const SERVER_MOVE_INVALID_ADDRESS = "server_move_invalid_address";
+
+const CERTIFICATE_ERROR_CODES = new Set([
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "CERT_REVOKED",
+  "CERT_REJECTED",
+  "CERT_UNTRUSTED",
+  "CERT_SIGNATURE_FAILURE",
+  "CERT_CHAIN_TOO_LONG",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+  "INVALID_CA",
+  "INVALID_PURPOSE",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+]);
+
+export class MovedServerNotVerifiedError extends Error {
+  constructor(serverUrl: string, reason: string) {
+    super(
+      `The bb server moved to ${serverUrl}, but this machine did not switch because ${reason}. To reconnect it, open bb at the new address, go to Settings → Machines, choose this machine, then Reconnect, and run the command here.`,
+    );
+    this.name = "MovedServerNotVerifiedError";
+  }
+}
+
+export function isServerIdentityError(error: unknown): boolean {
+  if (
+    error instanceof UnencryptedServerError ||
+    findServerKeyMismatch(error) !== null
+  ) {
+    return true;
+  }
+  for (let current = error; current instanceof Error; current = current.cause) {
+    if (
+      "code" in current &&
+      typeof current.code === "string" &&
+      CERTIFICATE_ERROR_CODES.has(current.code)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function normalizeMovedServerUrl(value: string): string {
   if (CONTROL_CHARACTER_PATTERN.test(value)) {

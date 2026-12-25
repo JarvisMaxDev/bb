@@ -45,6 +45,7 @@ function nextOldServerDaemonConfig(
   {
     machineCredential: _machineCredential,
     serverHeaders: _serverHeaders,
+    serverKey: _serverKey,
     ...current
   }: Record<string, unknown>,
   args: WriteOldServerDaemonConfigArgs,

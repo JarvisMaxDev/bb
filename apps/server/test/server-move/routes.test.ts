@@ -80,7 +80,15 @@ function probeReply(
   request: HostDaemonOnlineRpcRequestMessage,
 ): FakeDaemonReply {
   return request.command.type === "server_move.probe"
-    ? { ok: true, result: { reachable: true, message: null, state: "pending" } }
+    ? {
+        ok: true,
+        result: {
+          reachable: true,
+          message: null,
+          state: "pending",
+          reconnectRequired: false,
+        },
+      }
     : { ok: true, result: inspectResult() };
 }
 

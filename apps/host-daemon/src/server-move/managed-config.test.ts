@@ -34,6 +34,7 @@ describe("rewriteManagedConfigServer", () => {
         serverHeaders: { "x-bb-connect-machine": "bbcm_old" },
         machineCredential: "bbcm_old",
         connectMachineId: "machine-1",
+        serverKey: "old-server-key",
       }),
       { mode: 0o644 },
     );

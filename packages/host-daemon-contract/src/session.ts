@@ -126,6 +126,7 @@ export const hostDaemonServerRouteSchema = z
     kind: serverRouteKindSchema,
     url: z.string().url(),
     headers: z.record(z.string(), z.string()),
+    serverKey: z.string().min(1).nullable(),
   })
   .strict();
 export type HostDaemonServerRoute = z.infer<typeof hostDaemonServerRouteSchema>;

@@ -6,11 +6,11 @@ import {
   findUnusedEnrollmentCredential,
   type EnrollmentBootstrap,
 } from "./enrollments.js";
+import { enrollmentCommands } from "./manual-enrollment-command.js";
 import {
-  manualEnrollmentCommand,
-  manualEnrollmentPowerShellCommand,
-} from "./manual-enrollment-command.js";
-import { serverAccess } from "./server-access.js";
+  serverAccess,
+  type MachineServerAccessGrant,
+} from "./server-access.js";
 
 type Dependencies = Pick<AppDeps, "db" | "hub" | "logger" | "machineAuth">;
 
@@ -19,19 +19,27 @@ const SERVER_ACCESS_TIMEOUT_MS = 60_000;
 export async function prepareReconnect(
   deps: Dependencies,
   hostId: string,
+  { encrypting }: { encrypting: boolean },
 ): Promise<HostReconnectResponse> {
-  let serverUrl: string;
+  let grant: MachineServerAccessGrant;
   try {
-    ({ serverUrl } = await serverAccess.resolve(deps, {
+    grant = await serverAccess.resolve(deps, {
       key: hostId,
       hostId,
       signal: AbortSignal.timeout(SERVER_ACCESS_TIMEOUT_MS),
-    }));
+    });
   } catch (error) {
     throw new ApiError(
       409,
       "machine_reconnect_unavailable",
       error instanceof Error ? error.message : String(error),
+    );
+  }
+  if (encrypting && new URL(grant.serverUrl).protocol !== "https:") {
+    throw new ApiError(
+      409,
+      "machine_reconnect_unavailable",
+      `This machine is connected, and its address for this server, ${grant.serverUrl}, is not encrypted, so reconnecting it would not encrypt the connection.`,
     );
   }
   const credential = await deps.machineAuth.issueHostEnrollKey({
@@ -40,13 +48,13 @@ export async function prepareReconnect(
   });
   const bootstrap = {
     hostId,
-    serverUrl,
+    serverUrl: grant.serverUrl,
+    ...(grant.serverKey === undefined ? {} : { serverKey: grant.serverKey }),
     credential: credential.key,
     expiresAt: credential.expiresAt,
   };
   return {
-    command: manualEnrollmentCommand(bootstrap),
-    windowsCommand: manualEnrollmentPowerShellCommand(bootstrap),
+    ...enrollmentCommands(bootstrap),
     expiresAt: credential.expiresAt,
     hostId,
   };
@@ -70,6 +78,7 @@ export async function reconnectBootstrapForCredential(
   return {
     hostId: host.id,
     serverUrl: grant.serverUrl,
+    ...(grant.serverKey === undefined ? {} : { serverKey: grant.serverKey }),
     ...(grant.headers === undefined ? {} : { headers: grant.headers }),
     credential,
     expiresAt: enrollment.expiresAt,

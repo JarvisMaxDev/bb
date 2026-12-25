@@ -152,7 +152,15 @@ export function MachineRowContent({
                   <span className="min-w-0 truncate">{connectionLabel}</span>
                 </span>
                 {host.status === "connected" && host.route !== null ? (
-                  <span className="truncate">via {host.route.displayName}</span>
+                  <span className="truncate">
+                    via {host.route.displayName}
+                    {host.route.plainHttp ? (
+                      <span className="text-warning-text">
+                        {" "}
+                        · not encrypted
+                      </span>
+                    ) : null}
+                  </span>
                 ) : null}
                 {platformLabel === null ? null : (
                   <span className="truncate">{platformLabel}</span>
