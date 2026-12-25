@@ -53,6 +53,21 @@
       "types": "./src/loopback.ts",
       "default": "./src/loopback.ts"
     },
+    "./server-key-pin": {
+      "source": "./src/server-key-pin.ts",
+      "types": "./src/server-key-pin.ts",
+      "default": "./src/server-key-pin.ts"
+    },
+    "./self-signed-certificate": {
+      "source": "./src/self-signed-certificate.ts",
+      "types": "./src/self-signed-certificate.ts",
+      "default": "./src/self-signed-certificate.ts"
+    },
+    "./pinned-tls": {
+      "source": "./src/pinned-tls.ts",
+      "types": "./src/pinned-tls.ts",
+      "default": "./src/pinned-tls.ts"
+    },
     "./local-access-token": {
       "source": "./src/local-access-token.ts",
       "types": "./src/local-access-token.ts",

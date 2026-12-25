@@ -2,12 +2,13 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-interface ReadOrCreateSecretFileArgs {
-  bytes: number;
+interface SecretFileLocation {
   dataDir: string;
-  encoding: BufferEncoding;
   fileName: string;
 }
+
+type ReadOrCreateSecretFileArgs = SecretFileLocation &
+  ({ bytes: number; encoding: BufferEncoding } | { generate: () => string });
 
 export async function readOrCreateSecretFile(
   args: ReadOrCreateSecretFileArgs,
@@ -28,7 +29,10 @@ export async function readOrCreateSecretFile(
     }
   }
 
-  const generatedSecret = randomBytes(args.bytes).toString(args.encoding);
+  const generatedSecret =
+    "generate" in args
+      ? args.generate().trim()
+      : randomBytes(args.bytes).toString(args.encoding);
   try {
     await writeFile(secretPath, `${generatedSecret}\n`, {
       encoding: "utf8",
