@@ -63,6 +63,11 @@
       "types": "./src/self-signed-certificate.ts",
       "default": "./src/self-signed-certificate.ts"
     },
+    "./pairing-proof-message": {
+      "source": "./src/pairing-proof-message.ts",
+      "types": "./src/pairing-proof-message.ts",
+      "default": "./src/pairing-proof-message.ts"
+    },
     "./pairing-proof": {
       "source": "./src/pairing-proof.ts",
       "types": "./src/pairing-proof.ts",

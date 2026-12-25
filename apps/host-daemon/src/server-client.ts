@@ -1,7 +1,7 @@
 import pRetry, { AbortError } from "p-retry";
 import { z } from "zod";
+import { ENCRYPTION_REQUIRED_HEADER } from "@bb/config/server-key-pin";
 import {
-  ENCRYPTION_REQUIRED_HEADER,
   HOST_DAEMON_PROTOCOL_VERSION,
   SERVER_MOVED_ERROR_CODE,
   serverMovedErrorDetailsSchema,

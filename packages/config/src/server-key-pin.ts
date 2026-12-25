@@ -1,3 +1,4 @@
+export const ENCRYPTION_REQUIRED_HEADER = "x-bb-encryption-required";
 const PIN_BYTES = 32;
 const BASE64_PIN_PATTERN = /^[A-Za-z0-9+/]{43}=$/u;
 const PAIRING_PATH = "/pair";

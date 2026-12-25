@@ -1,7 +1,7 @@
 import type { Server } from "node:http";
 import type { Socket } from "node:net";
 import { createServer as createTlsServer } from "node:tls";
-import { ENCRYPTION_REQUIRED_HEADER } from "@bb/host-daemon-contract/protocol";
+import { ENCRYPTION_REQUIRED_HEADER } from "@bb/config/server-key-pin";
 import { isLoopbackPeer } from "../../request-access.js";
 import type { ServerIdentity } from "./server-key.js";
 

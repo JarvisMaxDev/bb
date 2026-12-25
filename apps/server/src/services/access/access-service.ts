@@ -22,7 +22,7 @@ import {
   LOCAL_ACCESS_TOKEN_FILE_NAME,
   localAccessTokenFromSecret,
 } from "@bb/config/local-access-token";
-import { normalizePairingCode } from "@bb/config/pairing-proof";
+import { normalizePairingCode } from "@bb/config/pairing-proof-message";
 import { readOrCreateSecretFile } from "@bb/secret-storage";
 import { z } from "zod";
 import { verifyDpopProof, type DpopFailure } from "./dpop.js";

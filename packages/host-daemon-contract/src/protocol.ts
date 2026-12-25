@@ -1,5 +1,3 @@
-export const ENCRYPTION_REQUIRED_HEADER = "x-bb-encryption-required";
-
 export const HOST_DAEMON_PROTOCOL_VERSION = 298 as const;
 
 export const HOST_DAEMON_DESKTOP_BROKER_PROOF_PROTOCOL_VERSION = 248 as const;

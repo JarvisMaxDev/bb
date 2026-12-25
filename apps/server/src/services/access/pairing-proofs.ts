@@ -1,11 +1,11 @@
 import { randomBytes, randomInt } from "node:crypto";
 import {
   derivePairingCodeKey,
-  PAIRING_PROOF_VERSION,
   pairingProofMac,
   randomPairingProofValue,
   type PairingProof,
 } from "@bb/config/pairing-proof";
+import { PAIRING_PROOF_VERSION } from "@bb/config/pairing-proof-message";
 
 const CANDIDATE_BUCKET_SIZE = 4;
 const RATE_WINDOW_MS = 60_000;
