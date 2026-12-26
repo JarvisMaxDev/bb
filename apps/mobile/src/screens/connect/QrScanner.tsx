@@ -3,12 +3,16 @@ import { useEffect, useRef, useState } from "react";
 import { Linking, View } from "react-native";
 import { Button, GROUPED_CARD_RADIUS, Icon, Text } from "@/ui";
 
+export type QrScanResult<T> = { input: T } | { problem: string } | null;
+
 interface QrScannerProps<T> {
   active: boolean;
   help: string;
   onScanned: (input: T) => void;
-  parse: (data: string) => T | null;
+  parse: (data: string) => QrScanResult<T>;
 }
+
+const NOT_A_PAIRING_CODE = "This is not a bb pairing code.";
 
 const CARD_STYLE = {
   borderRadius: GROUPED_CARD_RADIUS,
@@ -22,7 +26,7 @@ export function QrScanner<T>({
   parse,
 }: QrScannerProps<T>) {
   const [permission, requestPermission] = useCameraPermissions();
-  const [lastIgnored, setLastIgnored] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   const handledRef = useRef(false);
   useEffect(() => {
     if (active) handledRef.current = false;
@@ -34,7 +38,7 @@ export function QrScanner<T>({
       <View
         className="items-center gap-4 border border-border bg-surface-grouped-cell px-6 py-6"
         style={CARD_STYLE}
-        testID="connect-scanner-permission"
+        testID="qr-scanner-permission"
       >
         <Icon name="Camera" size={32} />
         <Text variant="bodyLarge" className="text-center">
@@ -60,7 +64,7 @@ export function QrScanner<T>({
       <View
         className="overflow-hidden bg-surface-grouped-cell"
         style={[CARD_STYLE, { height: 240 }]}
-        testID="connect-scanner"
+        testID="qr-scanner"
       >
         <CameraView
           style={{ flex: 1 }}
@@ -70,21 +74,21 @@ export function QrScanner<T>({
             active
               ? ({ data }) => {
                   if (handledRef.current) return;
-                  const parsed = parse(data);
-                  if (parsed === null) {
-                    setLastIgnored(data.slice(0, 40));
+                  const result = parse(data);
+                  if (result === null || "problem" in result) {
+                    setProblem(result?.problem ?? NOT_A_PAIRING_CODE);
                     return;
                   }
                   handledRef.current = true;
-                  setLastIgnored(null);
-                  onScanned(parsed);
+                  setProblem(null);
+                  onScanned(result.input);
                 }
               : undefined
           }
         />
       </View>
       <Text variant="footnote" tone="muted" className="px-4">
-        {lastIgnored ? `Not a bb pairing code: ${lastIgnored}` : help}
+        {problem ?? help}
       </Text>
     </View>
   );

@@ -9,7 +9,7 @@ import { pairingProofSchema } from "@bb/domain";
 import { base64UrlEncode } from "@bb/sdk/dpop";
 import type { PinnedTls, ServerIdentity } from "./pinned-tls";
 
-const REQUEST_TIMEOUT_MS = 30_000;
+const REQUEST_TIMEOUT_MS = 15_000;
 const NONCE_BYTES = 32;
 
 export interface PairingTls {
@@ -33,6 +33,26 @@ function randomNonce(): string {
   return base64UrlEncode(bytes);
 }
 
+async function untilAborted<T>(
+  work: Promise<T>,
+  signal: AbortSignal | null | undefined,
+): Promise<T> {
+  if (signal === null || signal === undefined) return work;
+  let stop = (): void => {};
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        stop = () => reject(signal.reason);
+        if (signal.aborted) stop();
+        else signal.addEventListener("abort", stop, { once: true });
+      }),
+    ]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 export function createPairingTls(
   tls: Pick<
     PinnedTls,
@@ -42,14 +62,17 @@ export function createPairingTls(
   const fetchWithKey =
     (serverKey: string): typeof fetch =>
     async (input, init) => {
-      const { body, contentType, status } = await tls.sendPinnedRequest({
-        url: String(input),
-        method: init?.method ?? "GET",
-        headers: Object.fromEntries(new Headers(init?.headers)),
-        body: typeof init?.body === "string" ? init.body : null,
-        serverKey,
-        timeoutMs: REQUEST_TIMEOUT_MS,
-      });
+      const { body, contentType, status } = await untilAborted(
+        tls.sendPinnedRequest({
+          url: String(input),
+          method: init?.method ?? "GET",
+          headers: Object.fromEntries(new Headers(init?.headers)),
+          body: typeof init?.body === "string" ? init.body : null,
+          serverKey,
+          timeoutMs: REQUEST_TIMEOUT_MS,
+        }),
+        init?.signal,
+      );
       return new Response(body === "" ? null : body, {
         headers: { "content-type": contentType },
         status,

@@ -136,7 +136,9 @@ export function createServerKeyGuard(deps: {
     },
     forgetAnswers(url) {
       if (!URL.canParse(url)) return;
-      const key = addressKey(serverAddress(url));
+      const address = serverAddress(url);
+      const key = addressKey(address);
+      deps.tls.takeRefusal(address);
       mark(refused, key, false);
       mark(encryptedOnly, key, false);
     },

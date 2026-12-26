@@ -6,7 +6,7 @@ export interface ServerMovedProfileHandler {
 }
 
 export interface CreateServerMovedProfileHandlerDeps {
-  store: Pick<ProfileStore, "listProfiles" | "load" | "updateProfile">;
+  store: Pick<ProfileStore, "followMovedServer" | "listProfiles" | "load">;
   notify(message: string): void;
 }
 
@@ -41,7 +41,9 @@ export function createServerMovedProfileHandler(
       }
       return false;
     }
-    await deps.store.updateProfile(profileId, { serverUrl: moved.serverUrl });
+    if (!(await deps.store.followMovedServer(profileId, moved.serverUrl))) {
+      return false;
+    }
     deps.notify(`Server moved to ${moved.toHostName}`);
     return true;
   }

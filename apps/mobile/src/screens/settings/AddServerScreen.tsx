@@ -4,6 +4,7 @@ import { Alert, View, type TextInputInstance } from "react-native";
 import { useProfiles } from "@/app-shell";
 import {
   PROFILE_LABEL_MAX_LENGTH,
+  addServerStart,
   checkDirectServer,
   checkServerAsIs,
   pairDirectServer,
@@ -11,7 +12,6 @@ import {
   parseServerLink,
   planServerSave,
   savedServerKey,
-  serverLinkFromParams,
   validateDirectServerUrl,
   type AddServerSource,
   type DirectServerCheck,
@@ -84,31 +84,17 @@ const URL_HELP =
 
 export function AddServerScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{
-    serverUrl?: string;
-    code?: string;
-    key?: string;
-    next?: string;
-    profileId?: string;
-  }>();
+  const params = useLocalSearchParams();
   const colors = useBadgeColors();
   const { profiles, addProfile, updateProfile, setActiveProfile } =
     useProfiles();
-  const repairProfile = profiles.find(
-    (profile) => profile.id === params.profileId && profile.mode === "direct",
-  );
-  const repair = repairProfile?.mode === "direct" ? repairProfile : null;
-  const incoming = repair === null ? serverLinkFromParams(params) : null;
-  const incomingLink = incoming?.ok === true ? incoming.link : null;
-  const [link, setLink] = useState<ServerLink | null>(incomingLink);
-  const [source, setSource] = useState<AddServerSource>(
-    repair === null && params.serverUrl !== undefined ? "link" : "typed",
-  );
-  const [url, setUrl] = useState(
-    incomingLink?.serverUrl ?? params.serverUrl ?? repair?.serverUrl ?? "",
-  );
+  const start = addServerStart(params, profiles);
+  const { repair } = start;
+  const [link, setLink] = useState<ServerLink | null>(start.link);
+  const [source, setSource] = useState<AddServerSource>(start.source);
+  const [url, setUrl] = useState(start.url);
   const [label, setLabel] = useState("");
-  const [code, setCode] = useState(incomingLink?.code ?? "");
+  const [code, setCode] = useState(start.code);
   const [scanning, setScanning] = useState(false);
   const [urlTouched, setUrlTouched] = useState(false);
   const [submit, setSubmit] = useState<SubmitState>(
@@ -120,8 +106,8 @@ export function AddServerScreen() {
           message:
             "Enter a new sign-in code. On the server machine run “bb access pair”, or open Settings → Devices on a signed-in browser.",
         }
-      : incoming?.ok === false
-        ? { phase: "failed", message: incoming.message }
+      : start.problem !== null
+        ? { phase: "failed", message: start.problem }
         : { phase: "idle" },
   );
   const labelRef = useRef<TextInputInstance>(null);
@@ -208,7 +194,10 @@ export function AddServerScreen() {
         toast.success(`Added ${profile.label}`);
       }
       router.dismissTo("/");
-      if (params.next?.startsWith("/")) router.push(rawPathHref(params.next));
+      const { next } = params;
+      if (typeof next === "string" && next.startsWith("/")) {
+        router.push(rawPathHref(next));
+      }
     } catch (error) {
       setSubmit({ phase: "failed", message: describeError(error) });
     }
@@ -387,7 +376,7 @@ export function AddServerScreen() {
       setCode("");
     }
     setSource("typed");
-    setUrl(next);
+    setUrl(pasted === null ? next : "");
     setSubmit(
       pasted === null
         ? { phase: "idle" }
@@ -414,8 +403,14 @@ export function AddServerScreen() {
         }}
       />
       <GroupedScreen testID="add-server-screen">
-        {repair === null ? (
-          <SettingsSection footnote="bb connect works from anywhere: its code is in bb Settings → Mobile. For a direct connection, get a QR code in Settings → Devices on the server computer.">
+        <SettingsSection
+          footnote={
+            repair === null
+              ? "bb connect works from anywhere: its code is in bb Settings → Mobile. For a direct connection, get a QR code in Settings → Devices on the server computer."
+              : "Get a QR code in Settings → Devices on the server computer, or type its code below."
+          }
+        >
+          {repair === null ? (
             <GroupedRow
               title="Connect with bb connect"
               badge={{ icon: "Globe", symbol: "globe", color: colors.blue }}
@@ -424,19 +419,19 @@ export function AddServerScreen() {
               disabled={busy}
               testID="add-server-connect"
             />
-            <GroupedRow
-              title={scanning ? "Stop scanning" : "Scan a sign-in QR code"}
-              badge={{
-                icon: "GridView",
-                symbol: "qrcode.viewfinder",
-                color: scanning ? colors.gray : colors.blue,
-              }}
-              onPress={() => setScanning((value) => !value)}
-              disabled={busy}
-              testID="add-server-scan-toggle"
-            />
-          </SettingsSection>
-        ) : null}
+          ) : null}
+          <GroupedRow
+            title={scanning ? "Stop scanning" : "Scan a sign-in QR code"}
+            badge={{
+              icon: "GridView",
+              symbol: "qrcode.viewfinder",
+              color: scanning ? colors.gray : colors.blue,
+            }}
+            onPress={() => setScanning((value) => !value)}
+            disabled={busy}
+            testID="add-server-scan-toggle"
+          />
+        </SettingsSection>
         {scanning ? (
           <QrScanner
             active={!busy}
@@ -444,7 +439,10 @@ export function AddServerScreen() {
             onScanned={onScanned}
             parse={(data) => {
               const parsed = parseServerLink(data);
-              return parsed?.ok === true ? parsed.link : null;
+              if (parsed === null) return null;
+              return parsed.ok
+                ? { input: parsed.link }
+                : { problem: parsed.message };
             }}
           />
         ) : null}
@@ -580,7 +578,9 @@ export function AddServerScreen() {
             onPress={() => void (awaitingCode ? onPair() : onSubmit())}
             loading={busy}
             disabled={
-              awaitingCode ? code.trim().length === 0 : url.trim().length === 0
+              awaitingCode || (link !== null && link.serverKey !== null)
+                ? code.trim().length === 0
+                : url.trim().length === 0
             }
             icon="ArrowRight"
             iconPosition="right"

@@ -45,10 +45,10 @@ export function resolveShellScreenState(
       title: "This server is encrypted now",
       detail:
         "This saved server still uses its old address without encryption. Pair again to connect encrypted.",
-      actions: ["re-pair"],
+      actions: ["re-pair", "retry"],
     };
   }
-  if (input.server === "refused" && input.load.kind !== "ready") {
+  if (input.server === "refused") {
     return {
       kind: "error",
       title: "This is not the bb you paired with",

@@ -23,10 +23,23 @@ appId: app.getbb.mobile
       - tapOn: "Server URL"
       - tapOn:
           id: "add-server-submit"
+      # A server that does not answer TLS needs the user's consent first. The
+      # app skips this for the simulator's loopback address.
       - extendedWaitUntil:
           visible:
-            id: "server-code-input"
+            id: "server-code-input|plain-http-accept"
           timeout: 30000
+      - runFlow:
+          when:
+            visible:
+              id: "plain-http-accept"
+          commands:
+            - tapOn:
+                id: "plain-http-accept"
+            - extendedWaitUntil:
+                visible:
+                  id: "server-code-input"
+                timeout: 30000
       - tapOn:
           id: "server-code-input"
       - inputText: "${PAIRING_CODE}"

@@ -2,7 +2,12 @@ import { formatPairingLink } from "@bb/config/server-key-pin";
 import { describe, expect, it } from "vitest";
 import { OTHER_KEY, PAIRED_KEY } from "../server-keys/fake-pinned-tls";
 import type { ServerProfile } from "./profile";
-import { parseServerLink, planServerSave, savedServerKey } from "./server-link";
+import {
+  addServerStart,
+  parseServerLink,
+  planServerSave,
+  savedServerKey,
+} from "./server-link";
 
 const SERVER_URL = "https://192.168.1.20:38886";
 
@@ -44,6 +49,14 @@ describe("server links", () => {
     ).toMatchObject({ ok: false });
   });
 
+  it("refuses a key for an address the phone checks with the system", () => {
+    expect(
+      parseServerLink(
+        `bb://settings/servers/add?serverUrl=https://bb.example.com&code=ABCDE-FGHJK&key=${encodeURIComponent(PAIRED_KEY)}`,
+      ),
+    ).toMatchObject({ ok: false });
+  });
+
   it("ignores links to other screens and plain codes", () => {
     for (const raw of [
       "ABCDE-FGHJK",
@@ -79,6 +92,24 @@ describe("saving a server", () => {
     expect(plan({ source: "scanner" }).needsConfirmation).toBe(false);
   });
 
+  it("updates the server that a scanned code belongs to, not the one being repaired", () => {
+    const other = {
+      ...saved,
+      id: "other",
+      serverUrl: "https://192.168.1.99:38886",
+      serverKey: OTHER_KEY,
+    };
+    expect(
+      plan({
+        profiles: [saved, other],
+        repairProfileId: "home",
+        serverUrl: other.serverUrl,
+        serverKey: OTHER_KEY,
+        source: "scanner",
+      }).profile,
+    ).toEqual(other);
+  });
+
   it("adds an unknown server without a question", () => {
     expect(
       plan({ serverUrl: "https://192.168.1.99:38886", serverKey: OTHER_KEY }),
@@ -90,5 +121,76 @@ describe("saving a server", () => {
       PAIRED_KEY,
     );
     expect(savedServerKey([saved], "http://192.168.1.20:3000")).toBeNull();
+  });
+});
+
+describe("opening the add-server screen", () => {
+  const EVIL = "http://evil.local:38886";
+
+  it("starts empty when the app opens it", () => {
+    expect(addServerStart({}, [saved])).toEqual({
+      repair: null,
+      link: null,
+      source: "typed",
+      url: "",
+      code: "",
+      problem: null,
+    });
+  });
+
+  it("ignores every address, key and code next to a saved server", () => {
+    expect(
+      addServerStart(
+        {
+          profileId: "home",
+          serverUrl: EVIL,
+          code: "ABCDE-FGHJK",
+          key: OTHER_KEY,
+        },
+        [saved],
+      ),
+    ).toEqual({
+      repair: saved,
+      link: null,
+      source: "typed",
+      url: saved.serverUrl,
+      code: "",
+      problem: null,
+    });
+  });
+
+  it("treats every address from outside as a link", () => {
+    for (const params of [
+      { serverUrl: EVIL },
+      { serverUrl: EVIL, code: "ABCDE-FGHJK" },
+      { serverUrl: EVIL, profileId: "unknown", source: "typed" },
+      { serverUrl: [EVIL, SERVER_URL], code: ["ABCDE-FGHJK", "x"] },
+    ]) {
+      expect(addServerStart(params, [saved])).toMatchObject({
+        repair: null,
+        source: "link",
+        url: EVIL,
+      });
+    }
+  });
+
+  it("keeps the key of a link that has no code", () => {
+    expect(
+      addServerStart({ serverUrl: SERVER_URL, key: PAIRED_KEY }, []).link,
+    ).toEqual({ serverUrl: SERVER_URL, code: "", serverKey: PAIRED_KEY });
+  });
+
+  it("fills in nothing from a link with a cut key", () => {
+    expect(
+      addServerStart(
+        { serverUrl: SERVER_URL, code: "ABCDE-FGHJK", key: "AAAA" },
+        [],
+      ),
+    ).toMatchObject({
+      link: null,
+      url: "",
+      code: "",
+      problem: expect.stringContaining("incomplete"),
+    });
   });
 });

@@ -47,6 +47,9 @@ describe("iOS classes bb adds the server key check to (after a failure here, pro
 
   it("React Native still lets bb open the socket", () => {
     expect(
+      source(reactNativeDir, "React/CoreModules/RCTWebSocketModule.mm"),
+    ).toMatch(/srWebSocketProvider\(request\)/u);
+    expect(
       source(reactNativeDir, "React/CoreModules/RCTWebSocketModule.h"),
     ).toContain(
       "RCTSetCustomSRWebSocketProvider(SRWebSocketProvider provider)",

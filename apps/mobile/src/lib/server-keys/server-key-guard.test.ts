@@ -120,4 +120,16 @@ describe("server key guard", () => {
     await guard.fetch(`${plain}/health`);
     expect(guard.needsEncryption(plain)).toBe(false);
   });
+
+  it("does not blame the server again for a refusal the user retried", async () => {
+    const offline = new Error("offline");
+    const { guard, tls } = setup(async () => {
+      throw offline;
+    });
+    guard.setServers([PAIRED]);
+    tls.refuse(ADDRESS);
+    guard.forgetAnswers(PAIRED.serverUrl);
+    await expect(guard.fetch(PAIRED.serverUrl)).rejects.toBe(offline);
+    expect(guard.isRefused(PAIRED.serverUrl)).toBe(false);
+  });
 });

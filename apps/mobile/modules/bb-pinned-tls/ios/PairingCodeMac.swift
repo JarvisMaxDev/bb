@@ -87,6 +87,9 @@ enum PairingCodeMac {
   static func matches(
     code: String, salt: Data, message: String, mac: Data, cost: Int, blockSize: Int
   ) -> Bool {
+    guard !code.isEmpty, !salt.isEmpty, (1...32).contains(blockSize),
+      (2...(1 << 20)).contains(cost), cost & (cost - 1) == 0
+    else { return false }
     let key = Scrypt.deriveKey(
       password: Array(code.utf8), salt: Array(salt), n: cost, r: blockSize, length: 32)
     return HMAC<SHA256>.isValidAuthenticationCode(

@@ -3,7 +3,6 @@ import type { ServerAddress } from "@bb/config/server-key-pin";
 export interface ServerIdentity {
   serverKey: string | null;
   certificateTrusted: boolean;
-  identifiesAsBb: boolean;
 }
 
 export interface PinnedRequest {

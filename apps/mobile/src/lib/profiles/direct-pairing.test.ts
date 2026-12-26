@@ -111,7 +111,6 @@ function identity(
     readServerIdentity: async () => ({
       serverKey: PAIRED_KEY,
       certificateTrusted: false,
-      identifiesAsBb: true,
       ...over,
     }),
   };
@@ -151,6 +150,37 @@ describe("choosing how to reach a direct server", () => {
     expect(await check({ tls: blockedTls })).toMatchObject({
       kind: "needs-plain-http",
       serverUrl: FAKE_SERVER_URL,
+    });
+  });
+
+  it("sends no saved sign-in over plain HTTP before the user agrees", async () => {
+    const fake = server();
+    const credentials: unknown[] = [];
+    await check({
+      tls: blockedTls,
+      fetchImpl: (url, init) => {
+        credentials.push(init.credentials);
+        return fake.fetch(url, init);
+      },
+    });
+    expect(credentials).toEqual(["omit", "omit"]);
+  });
+
+  it("does not take a name that starts like loopback for this phone", async () => {
+    expect(
+      await check({ serverUrl: "http://127.example.local:38886" }),
+    ).toMatchObject({ kind: "needs-code", encryption: "server-key" });
+  });
+
+  it("shows the certificate error of a public address as it is", async () => {
+    expect(
+      await check({
+        serverUrl: "https://bb.example.com",
+        fetchImpl: offline,
+      }),
+    ).toMatchObject({
+      kind: "failed",
+      message: expect.stringContaining("offline"),
     });
   });
 

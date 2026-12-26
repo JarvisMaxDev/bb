@@ -30,7 +30,11 @@ const signInRequiredSchema = z.object({
 
 export type ProbeFetch = (
   url: string,
-  init: { headers: Record<string, string>; signal?: AbortSignal },
+  init: {
+    headers: Record<string, string>;
+    signal?: AbortSignal;
+    credentials?: "omit";
+  },
 ) => Promise<{
   ok: boolean;
   status: number;

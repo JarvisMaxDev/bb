@@ -6,7 +6,7 @@ import {
   serverKeyStorageKey,
 } from "./profile-store";
 import { PAIRED_KEY } from "../server-keys/fake-pinned-tls";
-import type { DirectServerProfile } from "./profile";
+import { usesPlainHttp, type DirectServerProfile } from "./profile";
 import { createMemorySecureStorage } from "./secure-storage";
 
 function makeStore(storage = createMemorySecureStorage()) {
@@ -267,6 +267,45 @@ describe("profile store", () => {
       expect((await makeStore(storage).store.load()).profiles[0]).toMatchObject(
         { serverUrl: pinned.serverUrl, serverKey: PAIRED_KEY },
       );
+    });
+
+    it("does not connect without the check when the key record is damaged", async () => {
+      const { store, storage } = makeStore();
+      const { id } = await store.addProfile(pinned);
+      await storage.setItem(serverKeyStorageKey(id), "damaged");
+      const state = await makeStore(storage).store.load();
+      expect(state.profiles).toEqual([]);
+      expect(state.loadError).toMatch(/could not be read/);
+    });
+
+    it("ignores a move that arrives while the server is being encrypted", async () => {
+      const { store } = makeStore();
+      const { id } = await store.addProfile({
+        ...direct,
+        serverUrl: "http://192.168.1.20:38886",
+      });
+      const [, moved] = await Promise.all([
+        store.updateProfile(id, {
+          serverUrl: pinned.serverUrl,
+          serverKey: PAIRED_KEY,
+        }),
+        store.followMovedServer(id, "https://studio.tailnet.ts.net"),
+      ]);
+      expect(moved).toBe(false);
+      expect(store.listProfiles()[0]).toMatchObject({
+        serverUrl: pinned.serverUrl,
+        serverKey: PAIRED_KEY,
+      });
+    });
+
+    it("marks only local servers without encryption", () => {
+      const plain = (serverUrl: string) =>
+        usesPlainHttp({ ...direct, id: "a", createdAt: 1, serverUrl });
+      expect(plain("http://192.168.1.20:38886")).toBe(true);
+      expect(plain("http://studio.local:38886")).toBe(true);
+      expect(plain("http://127.0.0.1:38886")).toBe(false);
+      expect(plain("http://100.101.102.103:38886")).toBe(false);
+      expect(plain("https://192.168.1.20:38886")).toBe(false);
     });
 
     it("applies the keys before any screen learns about the profile", async () => {

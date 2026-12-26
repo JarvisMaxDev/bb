@@ -261,7 +261,10 @@ export function ConnectEnrollScreen() {
             active={!busy}
             help="Point the camera at the QR code from bb Settings → Mobile → Add mobile device."
             onScanned={onScanned}
-            parse={parseConnectPairingPayload}
+            parse={(data) => {
+              const input = parseConnectPairingPayload(data);
+              return input === null ? null : { input };
+            }}
           />
         ) : null}
 

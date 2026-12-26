@@ -35,7 +35,7 @@ import {
   nativeDeviceCrypto,
   nativeSessionCache,
 } from "@/lib/native";
-import { adoptDirectDevice } from "@/lib/profiles";
+import { adoptDirectDevice, usesPlainHttp } from "@/lib/profiles";
 import { describeThisDevice } from "@/lib/device-label";
 import { createMobileFetch } from "@/lib/sdk/mobile-fetch";
 import {
@@ -171,6 +171,16 @@ export function ProfileWebViewScreen() {
     router.push(settingsSectionHref("device"));
   }, [router]);
 
+  const openExternal = useCallback(
+    async (url: string) => {
+      if (!isExternallyOpenable(url) || serverKeyGuard.refusesPlainHttp(url)) {
+        return;
+      }
+      await Linking.openURL(url).catch(() => undefined);
+    },
+    [serverKeyGuard],
+  );
+
   const onFileDownload = useShellFileSaver();
 
   const voiceServerUrl =
@@ -193,6 +203,7 @@ export function ProfileWebViewScreen() {
       if (screen === "device-settings") openDeviceSettings();
       if (screen === "add-server") router.push("/settings/servers/add");
     },
+    onOpenExternal: openExternal,
     onRenewSession: () => getActiveProfileConnector().renewBrowserSession(),
     onAdoptDevice: async (code) => {
       if (profile?.mode !== "direct" || profile.access !== null) return false;
@@ -361,14 +372,6 @@ export function ProfileWebViewScreen() {
     setReloadKey((value) => value + 1);
   }, [serverKeyGuard, serverUrl]);
 
-  const refusedWhileOpen = serverRefused && load.kind === "ready";
-  useEffect(() => {
-    if (!refusedWhileOpen) return;
-    toast.error("Another server answers at this address", {
-      description: "This phone sent it nothing.",
-    });
-  }, [refusedWhileOpen]);
-
   const screen = resolveShellScreenState({
     storeReady: status === "ready",
     hasAnyProfile: profiles.length > 0,
@@ -507,12 +510,7 @@ export function ProfileWebViewScreen() {
             return true;
           }
           if (isShellNavigation(request.url, profile.serverUrl)) return true;
-          if (
-            isExternallyOpenable(request.url) &&
-            !serverKeyGuard.refusesPlainHttp(request.url)
-          ) {
-            void Linking.openURL(request.url).catch(() => undefined);
-          }
+          void openExternal(request.url);
           return false;
         }}
         onFileDownload={
@@ -535,7 +533,7 @@ export function ProfileWebViewScreen() {
                     );
                     return;
                   case "external":
-                    void Linking.openURL(targetUrl).catch(() => undefined);
+                    void openExternal(targetUrl);
                     return;
                   case "ignore":
                     return;
@@ -566,6 +564,11 @@ export function ProfileWebViewScreen() {
           const { statusCode } = event.nativeEvent;
           if (statusCode >= 400)
             setLoad({ kind: "http-error", status: statusCode });
+          if (statusCode === 403 && usesPlainHttp(profile)) {
+            void guardedFetch(`${profile.serverUrl}/health`).catch(
+              () => undefined,
+            );
+          }
         }}
         onContentProcessDidTerminate={() => {
           bridge.resetVoice();

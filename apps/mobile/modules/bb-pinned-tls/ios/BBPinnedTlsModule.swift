@@ -61,7 +61,6 @@ public final class BBPinnedTlsModule: Module {
       return [
         "serverKey": identity.certificate.serverKey as Any,
         "certificateTrusted": identity.trustedBySystem,
-        "identifiesAsBb": identity.certificate.identifiesAsBb,
       ]
     }
 

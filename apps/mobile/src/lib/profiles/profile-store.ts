@@ -48,6 +48,7 @@ export interface ProfileStore {
   listProfiles(): readonly ServerProfile[];
   addProfile(input: NewServerProfile): Promise<ServerProfile>;
   updateProfile(id: string, patch: ServerProfilePatch): Promise<ServerProfile>;
+  followMovedServer(id: string, serverUrl: string): Promise<boolean>;
   removeProfile(id: string): Promise<void>;
   setActiveProfile(id: string | null): Promise<void>;
 }
@@ -150,9 +151,10 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
     if (stored === null || stored.id !== id) return null;
     if (stored.mode === "connect") return stored;
     const raw = await storage.getItem(serverKeyStorageKey(id));
-    const serverKey = raw === null ? null : parseServerKeyPin(raw);
+    if (raw === null) return { ...stored, serverKey: null };
+    const serverKey = parseServerKeyPin(raw);
     return serverKey === null
-      ? { ...stored, serverKey }
+      ? null
       : { ...stored, serverKey, serverUrl: encryptedOrigin(stored.serverUrl) };
   }
 
@@ -177,6 +179,14 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
       ids: state.profiles.map((p) => p.id),
       activeProfileId: state.activeProfileId,
     };
+  }
+
+  async function saveProfile(profile: ServerProfile): Promise<void> {
+    await writeProfile(profile);
+    setState({
+      ...state,
+      profiles: state.profiles.map((p) => (p.id === profile.id ? profile : p)),
+    });
   }
 
   async function doLoad(): Promise<ProfileStoreState> {
@@ -269,12 +279,23 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
           ...existing,
           ...withoutUndefined(patch),
         };
-        await writeProfile(profile);
-        setState({
-          ...state,
-          profiles: state.profiles.map((p) => (p.id === id ? profile : p)),
-        });
+        await saveProfile(profile);
         return profile;
+      });
+    },
+
+    followMovedServer(id, serverUrl) {
+      return mutate(async () => {
+        const existing = state.profiles.find((p) => p.id === id);
+        if (
+          existing?.mode !== "direct" ||
+          existing.serverKey !== null ||
+          existing.serverUrl === serverUrl
+        ) {
+          return false;
+        }
+        await saveProfile({ ...existing, serverUrl });
+        return true;
       });
     },
 

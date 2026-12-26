@@ -4,12 +4,10 @@ import Security
 
 struct PresentedCertificate {
   let serverKey: String?
-  let identifiesAsBb: Bool
 
   init(trust: SecTrust) {
     let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
     serverKey = leaf.flatMap(Self.pin)
-    identifiesAsBb = leaf.map(Self.isBbServer) ?? false
   }
 
   // The bytes before the point in the SubjectPublicKeyInfo of every P-256 key.
@@ -27,14 +25,6 @@ struct PresentedCertificate {
       let point = SecKeyCopyExternalRepresentation(key, nil) as Data?, point.count == 65
     else { return nil }
     return Data(SHA256.hash(data: p256Header + point)).base64EncodedString()
-  }
-
-  private static func isBbServer(_ certificate: SecCertificate) -> Bool {
-    var name: CFString?
-    SecCertificateCopyCommonName(certificate, &name)
-    let issuer = SecCertificateCopyNormalizedIssuerSequence(certificate) as Data?
-    let subject = SecCertificateCopyNormalizedSubjectSequence(certificate) as Data?
-    return name as String? == "bb server" && issuer != nil && issuer == subject
   }
 }
 

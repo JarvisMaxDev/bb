@@ -4,6 +4,7 @@ export {
   type NewServerProfile,
   type ServerProfile,
   type ServerProfilePatch,
+  usesPlainHttp,
 } from "./profile";
 export { validateDirectServerUrl } from "./direct-url";
 export { probeServer } from "./probe";
@@ -16,10 +17,10 @@ export {
   type DirectServerCheck,
 } from "./direct-pairing";
 export {
+  addServerStart,
   parseServerLink,
   planServerSave,
   savedServerKey,
-  serverLinkFromParams,
   type AddServerSource,
   type ServerLink,
 } from "./server-link";

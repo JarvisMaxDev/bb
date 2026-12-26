@@ -83,7 +83,7 @@ describe("server moved profile handler", () => {
 
   it("updates once when several requests see the move at the same time", async () => {
     const { direct, handler, notify, store } = await setup();
-    const updateProfile = vi.spyOn(store, "updateProfile");
+    const followMovedServer = vi.spyOn(store, "followMovedServer");
 
     const results = await Promise.all([
       handler.handle(direct.id, MOVED),
@@ -92,7 +92,7 @@ describe("server moved profile handler", () => {
     ]);
 
     expect(results).toEqual([true, false, false]);
-    expect(updateProfile).toHaveBeenCalledOnce();
+    expect(followMovedServer).toHaveBeenCalledOnce();
     expect(notify).toHaveBeenCalledOnce();
   });
 
@@ -106,7 +106,7 @@ describe("server moved profile handler", () => {
 
   it("keeps handling later moves after a failed update", async () => {
     const { direct, handler, notify, store } = await setup();
-    vi.spyOn(store, "updateProfile").mockRejectedValueOnce(
+    vi.spyOn(store, "followMovedServer").mockRejectedValueOnce(
       new Error("keychain locked"),
     );
 

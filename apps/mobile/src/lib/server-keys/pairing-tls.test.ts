@@ -123,4 +123,15 @@ describe("pairing over a server key", () => {
       }),
     ).rejects.toThrow("Wait a minute");
   });
+
+  it("stops waiting when the caller gives up", async () => {
+    const pairing = createPairingTls(
+      createFakePinnedTls(() => new Promise(() => {})),
+    );
+    await expect(
+      pairing.fetchWithKey(PAIRED_KEY)(`${SERVER_URL}/health`, {
+        signal: AbortSignal.timeout(5),
+      }),
+    ).rejects.toMatchObject({ name: "TimeoutError" });
+  });
 });

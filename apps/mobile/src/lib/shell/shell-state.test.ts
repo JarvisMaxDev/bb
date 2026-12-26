@@ -89,19 +89,16 @@ describe("resolveShellScreenState", () => {
       server: "refused" as const,
       session: { status: "error", detail: "offline", retryAt: 0 } as const,
     };
-    expect(
-      resolveShellScreenState({ ...refused, load: { kind: "loading" } }),
-    ).toMatchObject({
-      kind: "error",
-      title: "This is not the bb you paired with",
-      actions: ["retry", "re-pair"],
-    });
-    expect(
-      resolveShellScreenState({ ...refused, session: IDLE, load: READY }).kind,
-    ).toBe("webview");
+    for (const load of [{ kind: "loading" } as const, READY]) {
+      expect(resolveShellScreenState({ ...refused, load })).toMatchObject({
+        kind: "error",
+        title: "This is not the bb you paired with",
+        actions: ["retry", "re-pair"],
+      });
+    }
   });
 
-  it("offers only pairing when a saved plain address now needs encryption", () => {
+  it("offers pairing when a saved plain address now needs encryption", () => {
     expect(
       resolveShellScreenState({
         ...BASE,
@@ -112,7 +109,7 @@ describe("resolveShellScreenState", () => {
       }),
     ).toMatchObject({
       title: "This server is encrypted now",
-      actions: ["re-pair"],
+      actions: ["re-pair", "retry"],
     });
   });
 

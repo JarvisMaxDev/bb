@@ -7,7 +7,7 @@ import {
   type DeviceCryptoDeps,
 } from "../device-auth";
 import type { PairingTls } from "../server-keys";
-import { isLoopbackHost } from "./direct-url";
+import { isLocalNetworkHost, isLoopbackHost } from "./direct-url";
 import { probeServer, type ProbeFetch } from "./probe";
 
 export const DIRECT_SIGN_IN_HELP =
@@ -91,7 +91,7 @@ export async function checkDirectServer(
   let asIs: DirectServerCheck | null = null;
   if (savedKey === null && !plainHttp) {
     asIs = await checkServerAsIs(serverUrl, fetchImpl);
-    if (asIs.kind !== "failed") return asIs;
+    if (asIs.kind !== "failed" || !isLocalNetworkHost(hostname)) return asIs;
   }
   const origin = encryptedOrigin(serverUrl);
   let trusted: boolean;
@@ -105,7 +105,9 @@ export async function checkDirectServer(
       };
     }
     if (asIs !== null) return asIs;
-    const plain = await probeServer(serverUrl, fetchImpl);
+    const plain = await probeServer(serverUrl, (url, init) =>
+      fetchImpl(url, { ...init, credentials: "omit" }),
+    );
     return !plain.ok && plain.stage !== "sign-in"
       ? probeFailure(plain.stage, plain.error)
       : { kind: "needs-plain-http", serverUrl, message: PLAIN_HTTP_WARNING };

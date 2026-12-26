@@ -22,10 +22,10 @@ function isIpLiteral(hostname: string): boolean {
 export function isLoopbackHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
   if (LOOPBACK_HOSTS.has(lower)) return true;
-  return lower.startsWith("127.");
+  return IPV4_PATTERN.test(lower) && lower.startsWith("127.");
 }
 
-function isCleartextAllowedHost(hostname: string): boolean {
+export function isLocalNetworkHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
   if (isLoopbackHost(lower) || isIpLiteral(lower)) return true;
   if (lower.endsWith(".local") || lower.endsWith(".localhost")) return true;
@@ -82,7 +82,7 @@ export function validateDirectServerUrl(input: string): DirectUrlValidation {
   if (isLoopbackHost(url.hostname)) {
     return { ok: true, serverUrl, warning: null };
   }
-  if (isCleartextAllowedHost(url.hostname)) {
+  if (isLocalNetworkHost(url.hostname)) {
     return { ok: true, serverUrl, warning: "insecure-http" };
   }
   return {

@@ -18,7 +18,6 @@ export function createFakePinnedTls(
   identity: PinnedTls["readServerIdentity"] = async () => ({
     serverKey: PAIRED_KEY,
     certificateTrusted: false,
-    identifiesAsBb: true,
   }),
 ): FakePinnedTls {
   let serverKeys: readonly PairedServerKey[] = [];

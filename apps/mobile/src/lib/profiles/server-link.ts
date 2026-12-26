@@ -5,7 +5,7 @@ import {
   sameServerAddress,
 } from "@bb/config/server-key-pin";
 import { parseIncomingLink } from "../links/incoming-link";
-import { validateDirectServerUrl } from "./direct-url";
+import { isLocalNetworkHost, validateDirectServerUrl } from "./direct-url";
 import type { DirectServerProfile, ServerProfile } from "./profile";
 
 const ADD_SERVER_PATH = "/settings/servers/add";
@@ -22,6 +22,8 @@ export type ServerLinkResult =
 
 const INCOMPLETE_KEY =
   "The server key in this link is incomplete, so nothing was sent. Copy the whole link again.";
+const KEY_OUTSIDE_LOCAL_NETWORK =
+  "This link has a server key, but its address is not on a local network, so nothing was sent.";
 
 function toLink(
   url: string,
@@ -36,6 +38,9 @@ function toLink(
       link: { serverUrl: validation.serverUrl, code, serverKey: null },
     };
   }
+  if (!isLocalNetworkHost(new URL(validation.serverUrl).hostname)) {
+    return { ok: false, message: KEY_OUTSIDE_LOCAL_NETWORK };
+  }
   const serverKey = parseServerKeyPin(key);
   return serverKey === null
     ? { ok: false, message: INCOMPLETE_KEY }
@@ -49,14 +54,19 @@ function toLink(
       };
 }
 
-export function serverLinkFromParams(params: {
-  serverUrl?: string;
-  code?: string;
-  key?: string;
-}): ServerLinkResult | null {
-  const { code, key, serverUrl } = params;
-  if (serverUrl === undefined || code === undefined) return null;
-  return toLink(serverUrl, code, key ?? null);
+type RouteParams = Readonly<Record<string, string | string[] | undefined>>;
+
+function routeParam(params: RouteParams, name: string): string | null {
+  const value = params[name];
+  return (Array.isArray(value) ? value[0] : value) ?? null;
+}
+
+function serverLinkFromParams(params: RouteParams): ServerLinkResult | null {
+  const serverUrl = routeParam(params, "serverUrl");
+  const code = routeParam(params, "code");
+  const key = routeParam(params, "key");
+  if (serverUrl === null || (code === null && key === null)) return null;
+  return toLink(serverUrl, code ?? "", key);
 }
 
 export function parseServerLink(raw: string): ServerLinkResult | null {
@@ -77,6 +87,45 @@ export function parseServerLink(raw: string): ServerLinkResult | null {
 
 export type AddServerSource = "typed" | "scanner" | "link";
 
+export interface AddServerStart {
+  repair: DirectServerProfile | null;
+  link: ServerLink | null;
+  source: AddServerSource;
+  url: string;
+  code: string;
+  problem: string | null;
+}
+
+export function addServerStart(
+  params: RouteParams,
+  profiles: readonly ServerProfile[],
+): AddServerStart {
+  const profileId = routeParam(params, "profileId");
+  const repair = profiles.find(({ id }) => id === profileId);
+  if (repair?.mode === "direct") {
+    return {
+      repair,
+      link: null,
+      source: "typed",
+      url: repair.serverUrl,
+      code: "",
+      problem: null,
+    };
+  }
+  const serverUrl = routeParam(params, "serverUrl");
+  const incoming = serverLinkFromParams(params);
+  const link = incoming?.ok === true ? incoming.link : null;
+  const problem = incoming?.ok === false ? incoming.message : null;
+  return {
+    repair: null,
+    link,
+    source: serverUrl === null ? "typed" : "link",
+    url: problem === null ? (link?.serverUrl ?? serverUrl ?? "") : "",
+    code: link?.code ?? "",
+    problem,
+  };
+}
+
 export interface ServerSavePlan {
   profile: DirectServerProfile | null;
   needsConfirmation: boolean;
@@ -92,11 +141,11 @@ export function planServerSave(args: {
   const { repairProfileId, serverKey, serverUrl, source } = args;
   const direct = args.profiles.filter((profile) => profile.mode === "direct");
   const profile =
-    direct.find(({ id }) => id === repairProfileId) ??
     direct.find((saved) => sameServerAddress(saved.serverUrl, serverUrl)) ??
     direct.find(
       (saved) => serverKey !== null && saved.serverKey === serverKey,
     ) ??
+    direct.find(({ id }) => id === repairProfileId) ??
     null;
   return { profile, needsConfirmation: profile !== null && source === "link" };
 }
