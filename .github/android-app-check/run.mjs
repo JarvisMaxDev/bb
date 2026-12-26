@@ -89,6 +89,10 @@ const calls = {
     gate.clear();
     return {};
   },
+  hangup(args) {
+    gateOf(args).hangUp();
+    return {};
+  },
   expect(args) {
     const gate = gateOf(args);
     const { log } = gate;

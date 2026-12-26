@@ -213,6 +213,10 @@ export async function startGate({ host, identity, port, stub, target }) {
     listener.listen(port, host, done);
   });
 
+  const hangUp = () => {
+    for (const socket of sockets) socket.destroy();
+  };
+
   return {
     otherKey: other.pin,
     origin: `https://${host}:${port}`,
@@ -222,15 +226,16 @@ export async function startGate({ host, identity, port, stub, target }) {
     clear() {
       gate.log = [];
     },
+    hangUp,
     set({ mode, stub: next }) {
       if (next !== undefined) gate.stub = next;
       if (mode !== undefined && mode !== gate.mode) {
         gate.mode = mode;
-        for (const socket of sockets) socket.destroy();
+        hangUp();
       }
     },
     stop() {
-      for (const socket of sockets) socket.destroy();
+      hangUp();
       listener.close();
     },
   };

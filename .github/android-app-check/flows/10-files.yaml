@@ -24,6 +24,8 @@ appId: app.getbb.mobile
 - extendedWaitUntil:
     visible: "PAGE OK"
     timeout: 30000
+# The page's own connection must not be what makes the download work.
+- runScript: {file: steps/control.js, env: {CALL: "hangup?gate=a"}}
 - tapOn: "Save the file"
 - runFlow:
     when:
