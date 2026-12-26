@@ -3,7 +3,7 @@ import {
   serverAddress,
   type ServerAddress,
 } from "@bb/config/server-key-pin";
-import type { PinnedTls } from "./pinned-tls";
+import type { PairedServerKey, PinnedTls } from "./pinned-tls";
 
 export class ServerKeyMismatchError extends Error {
   constructor({ hostname, port }: ServerAddress) {
@@ -91,12 +91,17 @@ export function createServerKeyGuard(deps: {
     assertEncrypted,
     refusesPlainHttp,
     setServers(servers) {
-      const keys = servers.flatMap(({ serverKey, serverUrl }) =>
-        serverKey === null ? [] : [{ ...serverAddress(serverUrl), serverKey }],
-      );
+      const keys = new Map<string, PairedServerKey>();
+      for (const { serverKey, serverUrl } of servers) {
+        if (serverKey === null) continue;
+        const address = serverAddress(serverUrl);
+        keys.set(addressKey(address), { ...address, serverKey });
+      }
       const previous = paired;
-      paired = new Map(keys.map((key) => [addressKey(key), key.serverKey]));
-      deps.tls.setServerKeys(keys);
+      paired = new Map(
+        [...keys].map(([address, { serverKey }]) => [address, serverKey]),
+      );
+      deps.tls.setServerKeys([...keys.values()]);
       for (const key of refused) {
         if (paired.get(key) !== previous.get(key)) mark(refused, key, false);
       }

@@ -44,4 +44,15 @@ for vector in vectors.codes {
   check(!matches(vector.code + "0"), "another code")
   check(!matches(vector.code, cost: 0), "invalid cost")
 }
+
+let table = ServerKeyTable()
+let serverKey = vectors.certificate.serverKey
+table.replace(with: [ServerKeyTable.address("bb.local", 38886): serverKey])
+check(table.accepts(trust!, host: "BB.local", port: 38886), "the paired key")
+check(!table.takeRefusal(host: "bb.local", port: 38886), "no refusal")
+check(!table.accepts(trust!, host: "bb.local", port: 38887), "another port")
+table.replace(with: [ServerKeyTable.address("bb.local", 38886): "another key"])
+check(!table.accepts(trust!, host: "bb.local", port: 38886), "another key")
+check(table.takeRefusal(host: "bb.local", port: 38886), "a refusal")
+check(!table.takeRefusal(host: "bb.local", port: 38886), "a refusal is told once")
 print("ok")

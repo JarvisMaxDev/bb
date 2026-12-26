@@ -12,6 +12,13 @@ import type { PinnedTls, ServerIdentity } from "./pinned-tls";
 const REQUEST_TIMEOUT_MS = 15_000;
 const NONCE_BYTES = 32;
 
+export class WrongServerError extends Error {
+  constructor() {
+    super("Another server answers at this address");
+    this.name = "WrongServerError";
+  }
+}
+
 export interface PairingTls {
   readServerIdentity(url: string): Promise<ServerIdentity>;
   fetchWithKey(serverKey: string): typeof fetch;
@@ -62,7 +69,7 @@ export function createPairingTls(
   const fetchWithKey =
     (serverKey: string): typeof fetch =>
     async (input, init) => {
-      const { body, contentType, status } = await untilAborted(
+      const response = await untilAborted(
         () =>
           tls.sendPinnedRequest({
             url: String(input),
@@ -74,6 +81,8 @@ export function createPairingTls(
           }),
         init?.signal,
       );
+      if (response === null) throw new WrongServerError();
+      const { body, contentType, status } = response;
       return new Response(body === "" ? null : body, {
         headers: { "content-type": contentType },
         status,

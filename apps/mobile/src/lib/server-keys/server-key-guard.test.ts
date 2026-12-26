@@ -31,6 +31,12 @@ describe("server key guard", () => {
     expect(tls.serverKeys).toEqual([{ ...ADDRESS, serverKey: PAIRED_KEY }]);
   });
 
+  it("lets the last server decide for an address that two of them share", () => {
+    const { guard, tls } = setup();
+    guard.setServers([PAIRED, { ...PAIRED, serverKey: OTHER_KEY }]);
+    expect(tls.serverKeys).toEqual([{ ...ADDRESS, serverKey: OTHER_KEY }]);
+  });
+
   it("never sends a paired server anything without encryption", async () => {
     const { fetchSpy, guard } = setup();
     guard.setServers([PAIRED]);

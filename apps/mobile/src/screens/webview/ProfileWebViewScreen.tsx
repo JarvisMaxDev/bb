@@ -35,7 +35,7 @@ import {
   nativeDeviceCrypto,
   nativeSessionCache,
 } from "@/lib/native";
-import { adoptDirectDevice, usesPlainHttp } from "@/lib/profiles";
+import { adoptDirectDevice } from "@/lib/profiles";
 import { describeThisDevice } from "@/lib/device-label";
 import { createMobileFetch } from "@/lib/sdk/mobile-fetch";
 import {
@@ -564,7 +564,7 @@ export function ProfileWebViewScreen() {
           const { statusCode } = event.nativeEvent;
           if (statusCode >= 400)
             setLoad({ kind: "http-error", status: statusCode });
-          if (statusCode === 403 && usesPlainHttp(profile)) {
+          if (statusCode === 403 && profile.serverUrl.startsWith("http:")) {
             void guardedFetch(`${profile.serverUrl}/health`).catch(
               () => undefined,
             );

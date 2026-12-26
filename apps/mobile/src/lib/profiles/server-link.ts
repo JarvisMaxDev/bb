@@ -126,9 +126,11 @@ export function addServerStart(
   };
 }
 
+export type ServerChange = "link" | "other-server" | "new-address";
+
 export interface ServerSavePlan {
   profile: DirectServerProfile | null;
-  needsConfirmation: boolean;
+  confirm: ServerChange | null;
 }
 
 export function planServerSave(args: {
@@ -140,20 +142,34 @@ export function planServerSave(args: {
 }): ServerSavePlan {
   const { repairProfileId, serverKey, serverUrl, source } = args;
   const direct = args.profiles.filter((profile) => profile.mode === "direct");
-  const repaired = direct.find(({ id }) => id === repairProfileId) ?? null;
-  const atAddress = direct.filter((saved) =>
-    sameServerAddress(saved.serverUrl, serverUrl),
-  );
-  const losesKey =
-    repaired !== null && repaired.serverKey !== null && serverKey === null;
+  const repaired = direct.filter(({ id }) => id === repairProfileId);
+  const hasAddress = (saved: DirectServerProfile) =>
+    sameServerAddress(saved.serverUrl, serverUrl);
+  const hasKey = (saved: DirectServerProfile) =>
+    serverKey !== null && saved.serverKey === serverKey;
   const profile =
-    atAddress.find((saved) => saved === repaired) ??
-    atAddress[0] ??
-    direct.find(
-      (saved) => serverKey !== null && saved.serverKey === serverKey,
+    repaired.find(
+      (saved) =>
+        hasKey(saved) || (saved.serverKey === null && hasAddress(saved)),
     ) ??
-    (losesKey ? null : repaired);
-  return { profile, needsConfirmation: profile !== null && source === "link" };
+    direct.find((saved) => hasKey(saved) && hasAddress(saved)) ??
+    direct.find(hasKey) ??
+    repaired.find(hasAddress) ??
+    direct.find(hasAddress) ??
+    repaired.find((saved) => serverKey !== null || saved.serverKey === null) ??
+    null;
+  if (profile === null) return { profile, confirm: null };
+  if (source === "link") return { profile, confirm: "link" };
+  const isRepaired = profile.id === repairProfileId;
+  if (serverKey !== null && profile.serverKey !== null) {
+    if (!hasKey(profile) && !(isRepaired && hasAddress(profile))) {
+      return { profile, confirm: "other-server" };
+    }
+    if (hasKey(profile) && !hasAddress(profile) && !isRepaired) {
+      return { profile, confirm: source === "typed" ? "new-address" : null };
+    }
+  }
+  return { profile, confirm: null };
 }
 
 export function savedServerKey(

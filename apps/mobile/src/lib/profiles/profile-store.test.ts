@@ -308,6 +308,22 @@ describe("profile store", () => {
       expect(plain("https://192.168.1.20:38886")).toBe(false);
     });
 
+    it("puts the active server last, so that its key counts at a shared address", async () => {
+      const applied: (readonly DirectServerProfile[])[] = [];
+      const store = createProfileStore({
+        storage: createMemorySecureStorage(),
+        applyServerKeys: (profiles) => applied.push(profiles),
+      });
+      await store.load();
+      const first = await store.addProfile(pinned);
+      const second = await store.addProfile({ ...pinned, label: "Twin" });
+      for (const { id } of [first, second, first]) {
+        await store.setActiveProfile(id);
+        expect(applied.at(-1)?.at(-1)?.id).toBe(id);
+        expect(applied.at(-1)).toHaveLength(2);
+      }
+    });
+
     it("applies the keys before any screen learns about the profile", async () => {
       const applied: (readonly DirectServerProfile[])[] = [];
       const store = createProfileStore({

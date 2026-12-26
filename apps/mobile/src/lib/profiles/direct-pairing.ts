@@ -7,7 +7,7 @@ import {
   type DeviceCryptoDeps,
 } from "../device-auth";
 import { createMobileFetch } from "../sdk/mobile-fetch";
-import type { PairingTls } from "../server-keys";
+import { WrongServerError, type PairingTls } from "../server-keys";
 import { isLocalNetworkHost, isLoopbackHost } from "./direct-url";
 import { probeServer, type ProbeFetch } from "./probe";
 
@@ -44,6 +44,17 @@ function withLocalNetworkHelp(message: string, serverUrl: string): string {
   return isLocalNetworkHost(new URL(serverUrl).hostname)
     ? `${message.replace(/\.$/u, "")}. ${LOCAL_NETWORK_HELP}`
     : message;
+}
+
+function signInFailure(
+  failure: { error: string; networkError: unknown },
+  serverUrl: string,
+): string {
+  const { error, networkError } = failure;
+  if (networkError === null) return error;
+  return networkError instanceof WrongServerError
+    ? `${networkError.message}. ${NOT_SENT} Check that you are on the right network, or make a new QR code on the server computer.`
+    : withLocalNetworkHelp(error, serverUrl);
 }
 
 function probeFailure(
@@ -168,9 +179,7 @@ export async function pairDirectServer(
       kind: "needs-code",
       serverUrl: args.serverUrl,
       encryption,
-      message: redeemed.unreachable
-        ? withLocalNetworkHelp(redeemed.error, args.serverUrl)
-        : redeemed.error,
+      message: signInFailure(redeemed, args.serverUrl),
     };
   }
   let record = redeemed.record;

@@ -124,6 +124,16 @@ function parseProfile(raw: string | null): StoredServerProfile | null {
   }
 }
 
+function activeLast(state: ProfileStoreState): DirectServerProfile[] {
+  const direct = state.profiles.filter((profile) => profile.mode === "direct");
+  const isActive = ({ id }: DirectServerProfile) =>
+    id === state.activeProfileId;
+  return [
+    ...direct.filter((profile) => !isActive(profile)),
+    ...direct.filter(isActive),
+  ];
+}
+
 export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
   const { storage } = deps;
   const now = deps.now ?? Date.now;
@@ -140,9 +150,7 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
 
   function setState(next: ProfileStoreState): void {
     state = next;
-    deps.applyServerKeys(
-      next.profiles.filter((profile) => profile.mode === "direct"),
-    );
+    deps.applyServerKeys(activeLast(next));
     for (const listener of listeners) listener();
   }
 

@@ -1,6 +1,11 @@
 import { createHmac, scryptSync } from "node:crypto";
 import type { ServerAddress } from "@bb/config/server-key-pin";
-import type { PairedServerKey, PinnedRequest, PinnedTls } from "./pinned-tls";
+import type {
+  PairedServerKey,
+  PinnedRequest,
+  PinnedResponse,
+  PinnedTls,
+} from "./pinned-tls";
 
 export const PAIRED_KEY = `${"A".repeat(43)}=`;
 export const OTHER_KEY = `${"B".repeat(42)}A=`;
@@ -12,9 +17,7 @@ export interface FakePinnedTls extends PinnedTls {
 }
 
 export function createFakePinnedTls(
-  respond: (
-    request: PinnedRequest,
-  ) => Promise<{ status: number; contentType: string; body: string }>,
+  respond: (request: PinnedRequest) => Promise<PinnedResponse | null>,
   identity: PinnedTls["readServerIdentity"] = async () => ({
     serverKey: PAIRED_KEY,
     certificateTrusted: false,

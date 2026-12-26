@@ -12,8 +12,12 @@ import {
   pairDirectServer,
   pairUnknownServer,
 } from "./direct-pairing";
-import { OTHER_KEY, PAIRED_KEY } from "../server-keys/fake-pinned-tls";
-import type { PairingTls } from "../server-keys";
+import {
+  createFakePinnedTls,
+  OTHER_KEY,
+  PAIRED_KEY,
+} from "../server-keys/fake-pinned-tls";
+import { createPairingTls, type PairingTls } from "../server-keys";
 
 function server() {
   return createFakeDpopServer({ validCode: "ABCDE-FGHJK", now: Date.now });
@@ -177,6 +181,25 @@ describe("choosing how to reach a direct server", () => {
     ).toMatchObject({
       kind: "failed",
       message: expect.not.stringMatching(help),
+    });
+  });
+
+  it("says when the server of a link has another key", async () => {
+    const result = await pairDirectServer({
+      serverUrl: ENCRYPTED_URL,
+      serverKey: PAIRED_KEY,
+      code: "ABCDE-FGHJK",
+      label: "bb mobile on test",
+      crypto: nodeDeviceCrypto,
+      fetchImpl: createPairingTls(
+        createFakePinnedTls(async () => null),
+      ).fetchWithKey(PAIRED_KEY),
+    });
+    expect(result).toMatchObject({
+      kind: "needs-code",
+      message: expect.stringMatching(
+        /^Another server answers at this address\. The code was not sent\./u,
+      ),
     });
   });
 

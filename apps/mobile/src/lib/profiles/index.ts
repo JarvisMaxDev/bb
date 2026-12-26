@@ -21,6 +21,7 @@ export {
   parseServerLink,
   savedServerKey,
   type AddServerSource,
+  type ServerChange,
   type ServerLink,
 } from "./server-link";
 export {

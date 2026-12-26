@@ -6,7 +6,11 @@ import type {
   DirectServerProfile,
   ServerProfile,
 } from "./profile";
-import { planServerSave, type AddServerSource } from "./server-link";
+import {
+  planServerSave,
+  type AddServerSource,
+  type ServerChange,
+} from "./server-link";
 
 export interface PairTarget {
   serverUrl: string;
@@ -23,7 +27,7 @@ export interface ServerSave {
 }
 
 export interface ServerConnectDeps {
-  profiles: readonly ServerProfile[];
+  listProfiles(): readonly ServerProfile[];
   repairProfileId: string | null;
   check(serverUrl: string): Promise<DirectServerCheck>;
   checkPlainHttp(serverUrl: string): Promise<DirectServerCheck>;
@@ -32,7 +36,10 @@ export interface ServerConnectDeps {
     code: string,
     linkKey: string | null,
   ): Promise<DirectServerCheck>;
-  confirmChange(profile: DirectServerProfile): Promise<boolean>;
+  confirmChange(
+    profile: DirectServerProfile,
+    change: ServerChange,
+  ): Promise<boolean>;
   save(save: ServerSave): Promise<void>;
 }
 
@@ -41,10 +48,12 @@ export interface ServerEntry {
   source: AddServerSource;
 }
 
+type Unfinished = Exclude<DirectServerCheck, { kind: "ready" }>;
+
 export type ServerConnectResult =
   | { kind: "saved" }
   | { kind: "cancelled" }
-  | Exclude<DirectServerCheck, { kind: "ready" }>;
+  | (Unfinished & { confirmedId: string | null });
 
 type ReadyServer = Extract<DirectServerCheck, { kind: "ready" }>;
 
@@ -75,24 +84,27 @@ function serverSave(
 }
 
 export function createServerConnect(deps: ServerConnectDeps) {
-  const savedProfile = async (
+  const agree = async (
     server: { serverUrl: string; serverKey: string | null },
     source: AddServerSource,
     confirmedId: string | null,
-  ): Promise<{ ok: boolean; profile: DirectServerProfile | null }> => {
-    const { needsConfirmation, profile } = planServerSave({
-      profiles: deps.profiles,
+  ): Promise<{
+    ok: boolean;
+    profile: DirectServerProfile | null;
+    confirmedId: string | null;
+  }> => {
+    const { confirm, profile } = planServerSave({
+      profiles: deps.listProfiles(),
       repairProfileId: deps.repairProfileId,
       serverUrl: server.serverUrl,
       serverKey: server.serverKey,
       source,
     });
-    const ok =
-      profile === null ||
-      !needsConfirmation ||
-      profile.id === confirmedId ||
-      (await deps.confirmChange(profile));
-    return { ok, profile };
+    if (profile === null || confirm === null || profile.id === confirmedId) {
+      return { ok: true, profile, confirmedId };
+    }
+    const ok = await deps.confirmChange(profile, confirm);
+    return { ok, profile, confirmedId: ok ? profile.id : null };
   };
 
   const finish = async (
@@ -100,8 +112,8 @@ export function createServerConnect(deps: ServerConnectDeps) {
     source: AddServerSource,
     confirmedId: string | null,
   ): Promise<ServerConnectResult> => {
-    if (result.kind !== "ready") return result;
-    const { ok, profile } = await savedProfile(result, source, confirmedId);
+    if (result.kind !== "ready") return { ...result, confirmedId };
+    const { ok, profile } = await agree(result, source, confirmedId);
     if (!ok) return { kind: "cancelled" };
     await deps.save(serverSave(profile, result));
     return { kind: "saved" };
@@ -128,9 +140,8 @@ export function createServerConnect(deps: ServerConnectDeps) {
       { code, source }: ServerEntry,
     ): Promise<ServerConnectResult> {
       const { serverKey, serverUrl } = server;
-      const { ok, profile } = await savedProfile(server, source, null);
+      const { confirmedId, ok } = await agree(server, source, null);
       if (!ok) return { kind: "cancelled" };
-      const confirmedId = profile?.id ?? null;
       if (serverKey === null) {
         const check = await deps.check(serverUrl);
         return finish(await signIn(check, code), source, confirmedId);
@@ -141,23 +152,25 @@ export function createServerConnect(deps: ServerConnectDeps) {
         serverKey,
       );
       return result.kind === "needs-code"
-        ? { kind: "failed", message: result.message }
+        ? { kind: "failed", message: result.message, confirmedId }
         : finish(result, source, confirmedId);
     },
 
     async enterCode(
       target: PairTarget,
       { code, source }: ServerEntry,
+      confirmedId: string | null,
     ): Promise<ServerConnectResult> {
-      return finish(await deps.pair(target, code, null), source, null);
+      return finish(await deps.pair(target, code, null), source, confirmedId);
     },
 
     async acceptPlainHttp(
       serverUrl: string,
       { code, source }: ServerEntry,
+      confirmedId: string | null,
     ): Promise<ServerConnectResult> {
       const check = await deps.checkPlainHttp(serverUrl);
-      return finish(await signIn(check, code), source, null);
+      return finish(await signIn(check, code), source, confirmedId);
     },
   };
 }

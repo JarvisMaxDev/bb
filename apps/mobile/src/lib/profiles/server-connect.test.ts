@@ -57,7 +57,7 @@ function setup(
   const steps: string[] = [];
   const saves: ServerSave[] = [];
   const connect = createServerConnect({
-    profiles: options.profiles ?? [saved],
+    listProfiles: () => options.profiles ?? [saved],
     repairProfileId: options.repairProfileId ?? null,
     check: async () => {
       steps.push("check");
@@ -71,8 +71,8 @@ function setup(
       steps.push(`pair ${target.encryption} ${code} ${linkKey}`);
       return options.pair ?? ready({ serverKey: PAIRED_KEY, device: phone });
     },
-    confirmChange: async ({ id }) => {
-      steps.push(`confirm ${id}`);
+    confirmChange: async ({ id }, change) => {
+      steps.push(`confirm ${change} ${id}`);
       return options.agrees ?? true;
     },
     save: async (save) => {
@@ -93,7 +93,7 @@ describe("connecting to a server", () => {
           { code: CODE, source: "link" },
         ),
       ).toEqual({ kind: "cancelled" });
-      expect(steps).toEqual(["confirm home"]);
+      expect(steps).toEqual(["confirm link home"]);
     }
   });
 
@@ -104,7 +104,7 @@ describe("connecting to a server", () => {
       { code: CODE, source: "link" },
     );
     expect(once.steps).toEqual([
-      "confirm home",
+      "confirm link home",
       `pair server-key ${CODE} ${PAIRED_KEY}`,
       "save",
     ]);
@@ -119,12 +119,48 @@ describe("connecting to a server", () => {
       { code: CODE, source: "link" },
     );
     expect(twice.steps).toEqual([
-      "confirm home",
+      "confirm link home",
       "check",
       `pair server-key ${CODE} null`,
-      "confirm other",
+      "confirm link other",
       "save",
     ]);
+  });
+
+  it("asks once when the code comes after the question", async () => {
+    const { connect, steps } = setup();
+    const asked = await connect.connect(
+      { serverUrl: HOME, serverKey: null },
+      { code: "", source: "link" },
+    );
+    expect(asked).toEqual({ ...needsCode, confirmedId: "home" });
+    if (asked.kind !== "needs-code") throw new Error("expected a code request");
+    await connect.enterCode(
+      asked,
+      { code: CODE, source: "link" },
+      asked.confirmedId,
+    );
+    expect(steps).toEqual([
+      "confirm link home",
+      "check",
+      `pair server-key ${CODE} null`,
+      "save",
+    ]);
+  });
+
+  it("asks before a server with another key replaces a saved one", async () => {
+    const { connect, saves, steps } = setup({
+      pair: ready({ serverKey: OTHER_KEY, device: phone }),
+      agrees: false,
+    });
+    expect(
+      await connect.connect(
+        { serverUrl: HOME, serverKey: null },
+        { code: CODE, source: "typed" },
+      ),
+    ).toEqual({ kind: "cancelled" });
+    expect(steps.at(-1)).toBe("confirm other-server home");
+    expect(saves).toEqual([]);
   });
 
   it("does not ask when the user scanned or typed the server", async () => {
@@ -191,7 +227,7 @@ describe("connecting to a server", () => {
         { serverUrl: HOME, serverKey: PAIRED_KEY },
         { code: CODE, source: "scanner" },
       ),
-    ).toEqual({ kind: "failed", message: "code" });
+    ).toEqual({ kind: "failed", message: "code", confirmedId: null });
     expect(saves).toEqual([]);
   });
 
@@ -207,7 +243,7 @@ describe("connecting to a server", () => {
         { serverUrl: HOME, serverKey: null },
         { code: CODE, source: "typed" },
       ),
-    ).toEqual(plain);
+    ).toEqual({ ...plain, confirmedId: null });
     expect(steps).toEqual(["check"]);
   });
 });

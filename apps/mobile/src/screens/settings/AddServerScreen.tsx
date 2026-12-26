@@ -16,12 +16,14 @@ import {
   type AddServerSource,
   type DirectServerCheck,
   type PairTarget,
+  type ServerChange,
   type ServerConnectResult,
   type ServerLink,
   type ServerSave,
 } from "@/lib/profiles";
 import {
   getDeviceAccessStore,
+  getProfileStore,
   guardedFetch,
   nativeDeviceCrypto,
   nativePairingTls,
@@ -40,12 +42,18 @@ type SubmitState =
   | { phase: "idle" }
   | { phase: "probing" }
   | { phase: "failed"; message: string }
-  | { phase: "needs-plain-http"; serverUrl: string; message: string }
+  | {
+      phase: "needs-plain-http";
+      serverUrl: string;
+      message: string;
+      confirmedId: string | null;
+    }
   | {
       phase: "needs-code";
       serverUrl: string;
       encryption: "unknown" | "system" | "server-key";
       message: string;
+      confirmedId: string | null;
     }
   | { phase: "pairing" }
   | { phase: "saving" };
@@ -53,14 +61,45 @@ type SubmitState =
 const LINK_NOTE =
   "This came from a link. Check that the address is your server before you connect.";
 
-function confirmServerChange(label: string): Promise<boolean> {
+function serverChangeText(
+  change: ServerChange,
+  label: string,
+): { title: string; message: string; action: string } {
+  switch (change) {
+    case "link":
+      return {
+        title: `Change how this phone connects to ${label}?`,
+        message:
+          "This link points a server you already saved to its own address and key. Continue only if you made this link yourself.",
+        action: "Change",
+      };
+    case "other-server":
+      return {
+        title: `Replace ${label}?`,
+        message: `This is another bb, or ${label} was set up again. This phone forgets the ${label} it paired with.`,
+        action: "Replace",
+      };
+    case "new-address":
+      return {
+        title: `Use the new address for ${label}?`,
+        message: `${label} answers at this address too. This phone saves one address for each server.`,
+        action: "Use new address",
+      };
+  }
+}
+
+function confirmServerChange(
+  change: ServerChange,
+  label: string,
+): Promise<boolean> {
+  const { action, message, title } = serverChangeText(change, label);
   return new Promise((resolve) => {
     Alert.alert(
-      `Change how this phone connects to ${label}?`,
-      "This link points a server you already saved to its own address and key. Continue only if you made this link yourself.",
+      title,
+      message,
       [
         { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
-        { text: "Change", onPress: () => resolve(true) },
+        { text: action, onPress: () => resolve(true) },
       ],
       { cancelable: true, onDismiss: () => resolve(false) },
     );
@@ -103,6 +142,7 @@ export function AddServerScreen() {
           encryption: "unknown",
           message:
             "Enter a new sign-in code. On the server machine run “bb access pair”, or open Settings → Devices on a signed-in browser.",
+          confirmedId: null,
         }
       : start.problem !== null
         ? { phase: "failed", message: start.problem }
@@ -200,7 +240,7 @@ export function AddServerScreen() {
   };
 
   const servers = createServerConnect({
-    profiles,
+    listProfiles: () => getProfileStore().listProfiles(),
     repairProfileId: repair?.id ?? null,
     check: (serverUrl) => {
       setSubmit({ phase: "probing" });
@@ -216,7 +256,8 @@ export function AddServerScreen() {
       return checkServerAsIs(serverUrl, guardedFetch);
     },
     pair,
-    confirmChange: ({ label: savedLabel }) => confirmServerChange(savedLabel),
+    confirmChange: ({ label: savedLabel }, change) =>
+      confirmServerChange(change, savedLabel),
     save,
   });
 
@@ -235,6 +276,7 @@ export function AddServerScreen() {
             serverUrl: result.serverUrl,
             encryption: result.encryption,
             message: result.message,
+            confirmedId: result.confirmedId,
           });
           return;
         case "needs-plain-http":
@@ -242,6 +284,7 @@ export function AddServerScreen() {
             phase: "needs-plain-http",
             serverUrl: result.serverUrl,
             message: result.message,
+            confirmedId: result.confirmedId,
           });
           return;
         case "failed":
@@ -277,14 +320,22 @@ export function AddServerScreen() {
     await show(
       encryption === "unknown"
         ? servers.connect({ serverUrl, serverKey: null }, entry)
-        : servers.enterCode({ serverUrl, encryption }, entry),
+        : servers.enterCode(
+            { serverUrl, encryption },
+            entry,
+            submit.confirmedId,
+          ),
     );
   };
 
   const onPlainHttp = async () => {
     if (submit.phase !== "needs-plain-http") return;
     await show(
-      servers.acceptPlainHttp(submit.serverUrl, { code: code.trim(), source }),
+      servers.acceptPlainHttp(
+        submit.serverUrl,
+        { code: code.trim(), source },
+        submit.confirmedId,
+      ),
     );
   };
 

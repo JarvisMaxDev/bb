@@ -83,13 +83,13 @@ describe("saving a server", () => {
   it("asks before an outside link changes a saved server", () => {
     expect(plan({ serverKey: OTHER_KEY })).toEqual({
       profile: saved,
-      needsConfirmation: true,
+      confirm: "link",
     });
     expect(plan({ serverUrl: "https://192.168.1.99:38886" })).toEqual({
       profile: saved,
-      needsConfirmation: true,
+      confirm: "link",
     });
-    expect(plan({ source: "scanner" }).needsConfirmation).toBe(false);
+    expect(plan({ source: "scanner" }).confirm).toBeNull();
   });
 
   it("updates the server that a scanned code belongs to, not the one being repaired", () => {
@@ -108,6 +108,74 @@ describe("saving a server", () => {
         source: "scanner",
       }).profile,
     ).toEqual(other);
+  });
+
+  it("knows a saved server by its key when another one had its address", () => {
+    const other = {
+      ...saved,
+      id: "other",
+      serverUrl: "https://192.168.1.99:38886",
+      serverKey: OTHER_KEY,
+    };
+    for (const profiles of [
+      [saved, other],
+      [other, saved],
+    ]) {
+      expect(
+        plan({ profiles, serverKey: OTHER_KEY, source: "scanner" }),
+      ).toEqual({ profile: other, confirm: null });
+      expect(
+        plan({
+          profiles,
+          repairProfileId: "home",
+          serverKey: OTHER_KEY,
+          source: "typed",
+        }).profile,
+      ).toEqual(other);
+    }
+  });
+
+  it("asks before another server takes the place of a saved one", () => {
+    for (const source of ["typed", "scanner"] as const) {
+      const other = { serverKey: OTHER_KEY, source };
+      expect(plan(other)).toEqual({ profile: saved, confirm: "other-server" });
+      expect(
+        plan({
+          ...other,
+          repairProfileId: "home",
+          serverUrl: "https://192.168.1.99:38886",
+        }).confirm,
+      ).toBe("other-server");
+      expect(plan({ ...other, repairProfileId: "home" })).toEqual({
+        profile: saved,
+        confirm: null,
+      });
+    }
+  });
+
+  it("asks before a typed address moves a saved server", () => {
+    const moved = { serverUrl: "https://192.168.1.99:38886" };
+    expect(plan({ ...moved, source: "typed" })).toEqual({
+      profile: saved,
+      confirm: "new-address",
+    });
+    expect(plan({ ...moved, source: "scanner" }).confirm).toBeNull();
+  });
+
+  it("encrypts the chosen entry when its server is also saved encrypted", () => {
+    const plain = {
+      ...saved,
+      id: "plain",
+      serverUrl: "http://192.168.1.20:38886",
+      serverKey: null,
+    };
+    expect(
+      plan({
+        profiles: [saved, plain],
+        repairProfileId: "plain",
+        source: "typed",
+      }),
+    ).toEqual({ profile: plain, confirm: null });
   });
 
   it("repairs the chosen one of two saved servers at one address", () => {
@@ -138,7 +206,7 @@ describe("saving a server", () => {
   it("adds an unknown server without a question", () => {
     expect(
       plan({ serverUrl: "https://192.168.1.99:38886", serverKey: OTHER_KEY }),
-    ).toEqual({ profile: null, needsConfirmation: false });
+    ).toEqual({ profile: null, confirm: null });
   });
 
   it("finds the saved key for the plain address of the same server", () => {

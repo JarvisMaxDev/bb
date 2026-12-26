@@ -64,7 +64,7 @@ public final class BBPinnedTlsModule: Module {
       ]
     }
 
-    AsyncFunction("sendPinnedRequest") { (options: PinnedRequestRecord) in
+    AsyncFunction("sendPinnedRequest") { (options: PinnedRequestRecord) -> [String: Any]? in
       guard let url = URL(string: options.url), url.scheme == "https" else {
         throw PinnedConnectionError.invalidAddress
       }
@@ -72,11 +72,15 @@ public final class BBPinnedTlsModule: Module {
       request.httpMethod = options.method
       for (name, value) in options.headers { request.setValue(value, forHTTPHeaderField: name) }
       request.httpBody = options.body.map { Data($0.utf8) }
-      let response = try await PinnedConnection.send(
-        request, serverKey: options.serverKey, timeout: options.timeoutMs / 1000)
-      return [
-        "status": response.status, "contentType": response.contentType, "body": response.body,
-      ]
+      do {
+        let response = try await PinnedConnection.send(
+          request, serverKey: options.serverKey, timeout: options.timeoutMs / 1000)
+        return [
+          "status": response.status, "contentType": response.contentType, "body": response.body,
+        ]
+      } catch PinnedConnectionError.wrongServer {
+        return nil
+      }
     }
 
     AsyncFunction("matchesPairingCodeMac") { (check: PairingCodeMacRecord) -> Bool in

@@ -14,6 +14,12 @@ export interface PinnedRequest {
   timeoutMs: number;
 }
 
+export interface PinnedResponse {
+  status: number;
+  contentType: string;
+  body: string;
+}
+
 export interface PairingCodeMac {
   code: string;
   salt: string;
@@ -32,8 +38,6 @@ export interface PinnedTls {
   takeRefusal(address: ServerAddress): boolean;
   onRefused(listener: (address: ServerAddress) => void): () => void;
   readServerIdentity(address: ServerAddress): Promise<ServerIdentity>;
-  sendPinnedRequest(
-    request: PinnedRequest,
-  ): Promise<{ status: number; contentType: string; body: string }>;
+  sendPinnedRequest(request: PinnedRequest): Promise<PinnedResponse | null>;
   matchesPairingCodeMac(check: PairingCodeMac): Promise<boolean>;
 }
