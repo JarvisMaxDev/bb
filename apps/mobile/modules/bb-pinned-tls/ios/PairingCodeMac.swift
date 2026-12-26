@@ -88,7 +88,8 @@ enum PairingCodeMac {
     code: String, salt: Data, message: String, mac: Data, cost: Int, blockSize: Int
   ) -> Bool {
     guard !code.isEmpty, !salt.isEmpty, (1...32).contains(blockSize),
-      (2...(1 << 20)).contains(cost), cost & (cost - 1) == 0
+      (2...(1 << 20)).contains(cost), cost & (cost - 1) == 0,
+      cost * blockSize <= 1 << 19  // 64 MiB; bb uses 32 MiB
     else { return false }
     let key = Scrypt.deriveKey(
       password: Array(code.utf8), salt: Array(salt), n: cost, r: blockSize, length: 32)

@@ -34,18 +34,18 @@ function randomNonce(): string {
 }
 
 async function untilAborted<T>(
-  work: Promise<T>,
+  start: () => Promise<T>,
   signal: AbortSignal | null | undefined,
 ): Promise<T> {
-  if (signal === null || signal === undefined) return work;
+  if (signal === null || signal === undefined) return start();
+  if (signal.aborted) throw signal.reason;
   let stop = (): void => {};
   try {
     return await Promise.race([
-      work,
+      start(),
       new Promise<never>((_, reject) => {
         stop = () => reject(signal.reason);
-        if (signal.aborted) stop();
-        else signal.addEventListener("abort", stop, { once: true });
+        signal.addEventListener("abort", stop, { once: true });
       }),
     ]);
   } finally {
@@ -63,14 +63,15 @@ export function createPairingTls(
     (serverKey: string): typeof fetch =>
     async (input, init) => {
       const { body, contentType, status } = await untilAborted(
-        tls.sendPinnedRequest({
-          url: String(input),
-          method: init?.method ?? "GET",
-          headers: Object.fromEntries(new Headers(init?.headers)),
-          body: typeof init?.body === "string" ? init.body : null,
-          serverKey,
-          timeoutMs: REQUEST_TIMEOUT_MS,
-        }),
+        () =>
+          tls.sendPinnedRequest({
+            url: String(input),
+            method: init?.method ?? "GET",
+            headers: Object.fromEntries(new Headers(init?.headers)),
+            body: typeof init?.body === "string" ? init.body : null,
+            serverKey,
+            timeoutMs: REQUEST_TIMEOUT_MS,
+          }),
         init?.signal,
       );
       return new Response(body === "" ? null : body, {

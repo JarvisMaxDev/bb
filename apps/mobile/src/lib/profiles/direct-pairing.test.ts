@@ -166,6 +166,20 @@ describe("choosing how to reach a direct server", () => {
     expect(credentials).toEqual(["omit", "omit"]);
   });
 
+  it("explains the local network permission only for local addresses", async () => {
+    const help = /local network, allow it and try again/u;
+    expect(await check({ tls: blockedTls, fetchImpl: offline })).toMatchObject({
+      kind: "failed",
+      message: expect.stringMatching(help),
+    });
+    expect(
+      await check({ serverUrl: "https://bb.example.com", fetchImpl: offline }),
+    ).toMatchObject({
+      kind: "failed",
+      message: expect.not.stringMatching(help),
+    });
+  });
+
   it("does not take a name that starts like loopback for this phone", async () => {
     expect(
       await check({ serverUrl: "http://127.example.local:38886" }),

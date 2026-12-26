@@ -134,4 +134,20 @@ describe("pairing over a server key", () => {
       }),
     ).rejects.toMatchObject({ name: "TimeoutError" });
   });
+
+  it("sends nothing when the caller gave up before", async () => {
+    let requests = 0;
+    const pairing = createPairingTls(
+      createFakePinnedTls(async () => {
+        requests += 1;
+        throw new Error("sent");
+      }),
+    );
+    await expect(
+      pairing.fetchWithKey(PAIRED_KEY)(`${SERVER_URL}/health`, {
+        signal: AbortSignal.abort(new Error("left the screen")),
+      }),
+    ).rejects.toThrow("left the screen");
+    expect(requests).toBe(0);
+  });
 });

@@ -7,15 +7,18 @@ import {
   addServerStart,
   checkDirectServer,
   checkServerAsIs,
+  createServerConnect,
   pairDirectServer,
   pairUnknownServer,
   parseServerLink,
-  planServerSave,
   savedServerKey,
   validateDirectServerUrl,
   type AddServerSource,
   type DirectServerCheck,
+  type PairTarget,
+  type ServerConnectResult,
   type ServerLink,
+  type ServerSave,
 } from "@/lib/profiles";
 import {
   getDeviceAccessStore,
@@ -46,11 +49,6 @@ type SubmitState =
     }
   | { phase: "pairing" }
   | { phase: "saving" };
-
-interface PairTarget {
-  serverUrl: string;
-  encryption: "system" | "server-key";
-}
 
 const LINK_NOTE =
   "This came from a link. Check that the address is your server before you connect.";
@@ -123,108 +121,49 @@ export function AddServerScreen() {
   const showsCode = awaitingCode || link !== null || submit.phase === "pairing";
   const firstRun = profiles.length === 0;
 
-  const planSave = (
-    serverUrl: string,
-    serverKey: string | null,
-    from: AddServerSource,
-  ) =>
-    planServerSave({
-      profiles,
-      repairProfileId: repair?.id ?? null,
-      serverUrl,
-      serverKey,
-      source: from,
-    });
-
-  const save = async (
-    ready: Extract<DirectServerCheck, { kind: "ready" }>,
-    from: AddServerSource,
-    confirmed: boolean,
-  ): Promise<void> => {
-    const { device, serverKey, serverUrl } = ready;
-    const { needsConfirmation, profile: saved } = planSave(
-      serverUrl,
-      serverKey,
-      from,
-    );
-    if (
-      saved !== null &&
-      needsConfirmation &&
-      !confirmed &&
-      !(await confirmServerChange(saved.label))
-    ) {
-      setSubmit({ phase: "failed", message: "Nothing was changed." });
-      return;
-    }
+  const save = async ({
+    access,
+    device,
+    profile: saved,
+    replacedCredentialId,
+    serverKey,
+    serverUrl,
+  }: ServerSave): Promise<void> => {
     setSubmit({ phase: "saving" });
-    const access =
-      device === null ? null : { credentialId: device.credentialId };
     const trimmedLabel = label.trim();
-    try {
-      if (device !== null) {
-        await getDeviceAccessStore().write(device.credentialId, device);
-      }
-      if (saved !== null) {
-        await updateProfile(saved.id, {
-          access,
-          serverKey,
-          serverUrl,
-          ...(trimmedLabel === "" ? {} : { label: trimmedLabel }),
-        });
-        if (
-          saved.access !== null &&
-          saved.access.credentialId !== device?.credentialId
-        ) {
-          await getDeviceAccessStore().remove(saved.access.credentialId);
-        }
-        await setActiveProfile(saved.id);
-        toast.success(`Signed in to ${trimmedLabel || saved.label} again`);
-      } else {
-        const profile = await addProfile({
-          mode: "direct",
-          serverUrl,
-          serverKey,
-          label: (trimmedLabel || defaultLabel(serverUrl)).slice(
-            0,
-            PROFILE_LABEL_MAX_LENGTH,
-          ),
-          access,
-        });
-        await setActiveProfile(profile.id);
-        toast.success(`Added ${profile.label}`);
-      }
-      router.dismissTo("/");
-      const { next } = params;
-      if (typeof next === "string" && next.startsWith("/")) {
-        router.push(rawPathHref(next));
-      }
-    } catch (error) {
-      setSubmit({ phase: "failed", message: describeError(error) });
+    if (device !== null) {
+      await getDeviceAccessStore().write(device.credentialId, device);
     }
-  };
-
-  const showCheck = (
-    check: Exclude<DirectServerCheck, { kind: "ready" }>,
-  ): void => {
-    switch (check.kind) {
-      case "needs-code":
-        setSubmit({
-          phase: "needs-code",
-          serverUrl: check.serverUrl,
-          encryption: check.encryption,
-          message: check.message,
-        });
-        return;
-      case "needs-plain-http":
-        setSubmit({
-          phase: "needs-plain-http",
-          serverUrl: check.serverUrl,
-          message: check.message,
-        });
-        return;
-      case "failed":
-        setSubmit({ phase: "failed", message: check.message });
-        return;
+    if (saved !== null) {
+      await updateProfile(saved.id, {
+        access,
+        serverKey,
+        serverUrl,
+        ...(trimmedLabel === "" ? {} : { label: trimmedLabel }),
+      });
+      if (replacedCredentialId !== null) {
+        await getDeviceAccessStore().remove(replacedCredentialId);
+      }
+      await setActiveProfile(saved.id);
+      toast.success(`Signed in to ${trimmedLabel || saved.label} again`);
+    } else {
+      const profile = await addProfile({
+        mode: "direct",
+        serverUrl,
+        serverKey,
+        label: (trimmedLabel || defaultLabel(serverUrl)).slice(
+          0,
+          PROFILE_LABEL_MAX_LENGTH,
+        ),
+        access,
+      });
+      await setActiveProfile(profile.id);
+      toast.success(`Added ${profile.label}`);
+    }
+    router.dismissTo("/");
+    const { next } = params;
+    if (typeof next === "string" && next.startsWith("/")) {
+      router.push(rawPathHref(next));
     }
   };
 
@@ -260,59 +199,58 @@ export function AddServerScreen() {
         });
   };
 
-  const settle = async (
-    check: DirectServerCheck,
-    enteredCode: string,
-    from: AddServerSource,
-    confirmed: boolean,
-  ): Promise<void> => {
-    const result =
-      check.kind === "needs-code" && enteredCode !== ""
-        ? await pair(check, enteredCode, null)
-        : check;
-    if (result.kind === "ready") await save(result, from, confirmed);
-    else showCheck(result);
-  };
+  const servers = createServerConnect({
+    profiles,
+    repairProfileId: repair?.id ?? null,
+    check: (serverUrl) => {
+      setSubmit({ phase: "probing" });
+      return checkDirectServer({
+        serverUrl,
+        savedKey: savedServerKey(profiles, serverUrl),
+        fetchImpl: guardedFetch,
+        tls: nativePairingTls,
+      });
+    },
+    checkPlainHttp: (serverUrl) => {
+      setSubmit({ phase: "probing" });
+      return checkServerAsIs(serverUrl, guardedFetch);
+    },
+    pair,
+    confirmChange: ({ label: savedLabel }) => confirmServerChange(savedLabel),
+    save,
+  });
 
-  const check = async (serverUrl: string): Promise<DirectServerCheck> => {
-    setSubmit({ phase: "probing" });
-    return checkDirectServer({
-      serverUrl,
-      savedKey: savedServerKey(profiles, serverUrl),
-      fetchImpl: guardedFetch,
-      tls: nativePairingTls,
-    });
-  };
-
-  const connect = async (args: {
-    serverUrl: string;
-    serverKey: string | null;
-    code: string;
-    source: AddServerSource;
-  }): Promise<void> => {
-    const { serverKey, serverUrl } = args;
-    const plan = planSave(serverUrl, serverKey, args.source);
-    const confirmed = plan.needsConfirmation && plan.profile !== null;
-    if (
-      confirmed &&
-      plan.profile !== null &&
-      !(await confirmServerChange(plan.profile.label))
-    ) {
-      return;
+  const show = async (work: Promise<ServerConnectResult>): Promise<void> => {
+    try {
+      const result = await work;
+      switch (result.kind) {
+        case "saved":
+          return;
+        case "cancelled":
+          setSubmit({ phase: "failed", message: "Nothing was changed." });
+          return;
+        case "needs-code":
+          setSubmit({
+            phase: "needs-code",
+            serverUrl: result.serverUrl,
+            encryption: result.encryption,
+            message: result.message,
+          });
+          return;
+        case "needs-plain-http":
+          setSubmit({
+            phase: "needs-plain-http",
+            serverUrl: result.serverUrl,
+            message: result.message,
+          });
+          return;
+        case "failed":
+          setSubmit({ phase: "failed", message: result.message });
+          return;
+      }
+    } catch (error) {
+      setSubmit({ phase: "failed", message: describeError(error) });
     }
-    if (serverKey === null) {
-      await settle(await check(serverUrl), args.code, args.source, confirmed);
-      return;
-    }
-    const result = await pair(
-      { serverUrl, encryption: "server-key" },
-      args.code,
-      serverKey,
-    );
-    if (result.kind === "ready") await save(result, args.source, confirmed);
-    else if (result.kind === "needs-code") {
-      setSubmit({ phase: "failed", message: result.message });
-    } else showCheck(result);
   };
 
   const onSubmit = async () => {
@@ -321,39 +259,32 @@ export function AddServerScreen() {
       setSubmit({ phase: "failed", message: validation.message });
       return;
     }
-    await connect({
-      serverUrl: link?.serverUrl ?? validation.serverUrl,
-      serverKey: link?.serverKey ?? null,
-      code: code.trim(),
-      source,
-    });
+    await show(
+      servers.connect(
+        {
+          serverUrl: link?.serverUrl ?? validation.serverUrl,
+          serverKey: link?.serverKey ?? null,
+        },
+        { code: code.trim(), source },
+      ),
+    );
   };
 
   const onPair = async () => {
     if (submit.phase !== "needs-code") return;
     const { encryption, serverUrl } = submit;
-    const enteredCode = code.trim();
-    if (encryption === "unknown") {
-      await settle(await check(serverUrl), enteredCode, source, false);
-      return;
-    }
-    await settle(
-      await pair({ serverUrl, encryption }, enteredCode, null),
-      "",
-      source,
-      false,
+    const entry = { code: code.trim(), source };
+    await show(
+      encryption === "unknown"
+        ? servers.connect({ serverUrl, serverKey: null }, entry)
+        : servers.enterCode({ serverUrl, encryption }, entry),
     );
   };
 
   const onPlainHttp = async () => {
     if (submit.phase !== "needs-plain-http") return;
-    const { serverUrl } = submit;
-    setSubmit({ phase: "probing" });
-    await settle(
-      await checkServerAsIs(serverUrl, guardedFetch),
-      code.trim(),
-      source,
-      false,
+    await show(
+      servers.acceptPlainHttp(submit.serverUrl, { code: code.trim(), source }),
     );
   };
 
@@ -371,10 +302,8 @@ export function AddServerScreen() {
       applyLink(pasted.link, "link");
       return;
     }
-    if (link !== null) {
-      setLink(null);
-      setCode("");
-    }
+    setLink(null);
+    setCode("");
     setSource("typed");
     setUrl(pasted === null ? next : "");
     setSubmit(
@@ -387,7 +316,9 @@ export function AddServerScreen() {
   const onScanned = (scanned: ServerLink) => {
     setScanning(false);
     applyLink(scanned, "scanner");
-    void connect({ ...scanned, source: "scanner" });
+    void show(
+      servers.connect(scanned, { code: scanned.code, source: "scanner" }),
+    );
   };
 
   return (

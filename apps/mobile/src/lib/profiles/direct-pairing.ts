@@ -6,6 +6,7 @@ import {
   type DeviceAccessStore,
   type DeviceCryptoDeps,
 } from "../device-auth";
+import { createMobileFetch } from "../sdk/mobile-fetch";
 import type { PairingTls } from "../server-keys";
 import { isLocalNetworkHost, isLoopbackHost } from "./direct-url";
 import { probeServer, type ProbeFetch } from "./probe";
@@ -15,6 +16,8 @@ export const DIRECT_SIGN_IN_HELP =
 export const PLAIN_HTTP_WARNING =
   "This server answers only without encryption. Either it is an old version of bb, or someone on this network is blocking the encrypted connection. Without encryption, anyone on this network can read your threads and your sign-in.";
 const NOT_SENT = "The code was not sent.";
+const LOCAL_NETWORK_HELP =
+  "If your phone asks to let bb reach devices on your local network, allow it and try again.";
 
 export type DirectServerCheck =
   | {
@@ -35,6 +38,12 @@ export type DirectServerCheck =
 function errorText(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   return text.replace(/\.$/u, "");
+}
+
+function withLocalNetworkHelp(message: string, serverUrl: string): string {
+  return isLocalNetworkHost(new URL(serverUrl).hostname)
+    ? `${message.replace(/\.$/u, "")}. ${LOCAL_NETWORK_HELP}`
+    : message;
 }
 
 function probeFailure(
@@ -101,7 +110,10 @@ export async function checkDirectServer(
     if (savedKey !== null) {
       return {
         kind: "failed",
-        message: `Could not open an encrypted connection to ${origin}: ${errorText(error)}. This phone paired with this bb encrypted, so it does not connect without encryption.`,
+        message: withLocalNetworkHelp(
+          `Could not open an encrypted connection to ${origin}: ${errorText(error)}. This phone paired with this bb encrypted, so it does not connect without encryption`,
+          origin,
+        ),
       };
     }
     if (asIs !== null) return asIs;
@@ -109,7 +121,12 @@ export async function checkDirectServer(
       fetchImpl(url, { ...init, credentials: "omit" }),
     );
     return !plain.ok && plain.stage !== "sign-in"
-      ? probeFailure(plain.stage, plain.error)
+      ? probeFailure(
+          plain.stage,
+          plain.stage === "health"
+            ? withLocalNetworkHelp(plain.error, serverUrl)
+            : plain.error,
+        )
       : { kind: "needs-plain-http", serverUrl, message: PLAIN_HTTP_WARNING };
   }
   if (savedKey === null && trusted) {
@@ -151,7 +168,9 @@ export async function pairDirectServer(
       kind: "needs-code",
       serverUrl: args.serverUrl,
       encryption,
-      message: redeemed.error,
+      message: redeemed.unreachable
+        ? withLocalNetworkHelp(redeemed.error, args.serverUrl)
+        : redeemed.error,
     };
   }
   let record = redeemed.record;
@@ -228,7 +247,7 @@ export async function pairUnknownServer(
   return pairDirectServer({
     ...args,
     serverKey,
-    fetchImpl: tls.fetchWithKey(serverKey),
+    fetchImpl: createMobileFetch(tls.fetchWithKey(serverKey)),
   });
 }
 

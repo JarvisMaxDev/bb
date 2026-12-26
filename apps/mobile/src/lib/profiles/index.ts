@@ -19,10 +19,15 @@ export {
 export {
   addServerStart,
   parseServerLink,
-  planServerSave,
   savedServerKey,
   type AddServerSource,
   type ServerLink,
 } from "./server-link";
+export {
+  createServerConnect,
+  type PairTarget,
+  type ServerConnectResult,
+  type ServerSave,
+} from "./server-connect";
 export { type ProfileStoreStatus } from "./profile-store";
 export { useProfileStoreState } from "./use-profile-store";

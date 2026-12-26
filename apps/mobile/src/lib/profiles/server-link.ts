@@ -140,13 +140,19 @@ export function planServerSave(args: {
 }): ServerSavePlan {
   const { repairProfileId, serverKey, serverUrl, source } = args;
   const direct = args.profiles.filter((profile) => profile.mode === "direct");
+  const repaired = direct.find(({ id }) => id === repairProfileId) ?? null;
+  const atAddress = direct.filter((saved) =>
+    sameServerAddress(saved.serverUrl, serverUrl),
+  );
+  const losesKey =
+    repaired !== null && repaired.serverKey !== null && serverKey === null;
   const profile =
-    direct.find((saved) => sameServerAddress(saved.serverUrl, serverUrl)) ??
+    atAddress.find((saved) => saved === repaired) ??
+    atAddress[0] ??
     direct.find(
       (saved) => serverKey !== null && saved.serverKey === serverKey,
     ) ??
-    direct.find(({ id }) => id === repairProfileId) ??
-    null;
+    (losesKey ? null : repaired);
   return { profile, needsConfirmation: profile !== null && source === "link" };
 }
 

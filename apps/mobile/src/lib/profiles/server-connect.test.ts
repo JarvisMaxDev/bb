@@ -1,0 +1,213 @@
+import { describe, expect, it } from "vitest";
+import type { DeviceAccessRecord } from "../device-auth";
+import { OTHER_KEY, PAIRED_KEY } from "../server-keys/fake-pinned-tls";
+import type { DirectServerCheck } from "./direct-pairing";
+import type { DirectServerProfile } from "./profile";
+import { createServerConnect, type ServerSave } from "./server-connect";
+
+const HOME = "https://192.168.1.20:38886";
+const OTHER = "https://192.168.1.21:38886";
+const CODE = "ABCDE-FGHJK";
+
+const saved: DirectServerProfile = {
+  id: "home",
+  mode: "direct",
+  label: "Home",
+  createdAt: 1,
+  serverUrl: HOME,
+  serverKey: PAIRED_KEY,
+  access: { credentialId: "acc_old" },
+};
+
+const phone: DeviceAccessRecord = {
+  privateJwk: { kty: "EC", crv: "P-256", d: "d", x: "x", y: "y" },
+  credentialId: "acc_new",
+  accessToken: "token",
+  accessTokenExpiresAt: 1,
+};
+
+function ready(
+  over: Partial<Extract<DirectServerCheck, { kind: "ready" }>> = {},
+): DirectServerCheck {
+  return {
+    kind: "ready",
+    serverUrl: HOME,
+    serverKey: null,
+    device: null,
+    ...over,
+  };
+}
+
+const needsCode: DirectServerCheck = {
+  kind: "needs-code",
+  serverUrl: HOME,
+  encryption: "server-key",
+  message: "code",
+};
+
+function setup(
+  options: {
+    profiles?: DirectServerProfile[];
+    repairProfileId?: string;
+    check?: DirectServerCheck;
+    pair?: DirectServerCheck;
+    agrees?: boolean;
+  } = {},
+) {
+  const steps: string[] = [];
+  const saves: ServerSave[] = [];
+  const connect = createServerConnect({
+    profiles: options.profiles ?? [saved],
+    repairProfileId: options.repairProfileId ?? null,
+    check: async () => {
+      steps.push("check");
+      return options.check ?? needsCode;
+    },
+    checkPlainHttp: async () => {
+      steps.push("check plain http");
+      return options.check ?? needsCode;
+    },
+    pair: async (target, code, linkKey) => {
+      steps.push(`pair ${target.encryption} ${code} ${linkKey}`);
+      return options.pair ?? ready({ serverKey: PAIRED_KEY, device: phone });
+    },
+    confirmChange: async ({ id }) => {
+      steps.push(`confirm ${id}`);
+      return options.agrees ?? true;
+    },
+    save: async (save) => {
+      steps.push("save");
+      saves.push(save);
+    },
+  });
+  return { connect, saves, steps };
+}
+
+describe("connecting to a server", () => {
+  it("asks before a link sends anything for a saved server", async () => {
+    for (const serverKey of [null, OTHER_KEY]) {
+      const { connect, steps } = setup({ agrees: false });
+      expect(
+        await connect.connect(
+          { serverUrl: HOME, serverKey },
+          { code: CODE, source: "link" },
+        ),
+      ).toEqual({ kind: "cancelled" });
+      expect(steps).toEqual(["confirm home"]);
+    }
+  });
+
+  it("asks once about one server, and again when the answer belongs to another", async () => {
+    const once = setup();
+    await once.connect.connect(
+      { serverUrl: HOME, serverKey: PAIRED_KEY },
+      { code: CODE, source: "link" },
+    );
+    expect(once.steps).toEqual([
+      "confirm home",
+      `pair server-key ${CODE} ${PAIRED_KEY}`,
+      "save",
+    ]);
+
+    const other = { ...saved, id: "other", serverUrl: OTHER, serverKey: null };
+    const twice = setup({
+      profiles: [saved, other],
+      pair: ready({ serverUrl: OTHER, device: phone }),
+    });
+    await twice.connect.connect(
+      { serverUrl: HOME, serverKey: null },
+      { code: CODE, source: "link" },
+    );
+    expect(twice.steps).toEqual([
+      "confirm home",
+      "check",
+      `pair server-key ${CODE} null`,
+      "confirm other",
+      "save",
+    ]);
+  });
+
+  it("does not ask when the user scanned or typed the server", async () => {
+    for (const source of ["scanner", "typed"] as const) {
+      const { connect, steps } = setup();
+      await connect.connect(
+        { serverUrl: HOME, serverKey: PAIRED_KEY },
+        { code: CODE, source },
+      );
+      expect(steps).toEqual([`pair server-key ${CODE} ${PAIRED_KEY}`, "save"]);
+    }
+  });
+
+  it("uses an entered code even when the server answers without one", async () => {
+    const { connect, saves, steps } = setup({
+      check: ready(),
+      pair: ready({ device: phone }),
+    });
+    await connect.connect(
+      { serverUrl: HOME, serverKey: null },
+      { code: CODE, source: "typed" },
+    );
+    expect(steps).toEqual(["check", `pair system ${CODE} null`, "save"]);
+    expect(saves[0]).toMatchObject({
+      access: { credentialId: "acc_new" },
+      replacedCredentialId: "acc_old",
+    });
+  });
+
+  it("keeps the saved sign-in when the same server is added again", async () => {
+    const { connect, saves } = setup({ check: ready() });
+    await connect.connect(
+      { serverUrl: HOME, serverKey: null },
+      { code: "", source: "typed" },
+    );
+    expect(saves[0]).toMatchObject({
+      profile: { id: "home" },
+      access: { credentialId: "acc_old" },
+      replacedCredentialId: null,
+    });
+  });
+
+  it("drops the saved sign-in when the server moves to another address", async () => {
+    const { connect, saves } = setup({
+      profiles: [{ ...saved, serverKey: null }],
+      repairProfileId: "home",
+      check: ready({ serverUrl: OTHER }),
+    });
+    await connect.connect(
+      { serverUrl: OTHER, serverKey: null },
+      { code: "", source: "scanner" },
+    );
+    expect(saves[0]).toMatchObject({
+      profile: { id: "home" },
+      access: null,
+      replacedCredentialId: "acc_old",
+    });
+  });
+
+  it("does not offer another way in when a link's key was refused", async () => {
+    const { connect, saves } = setup({ profiles: [], pair: needsCode });
+    expect(
+      await connect.connect(
+        { serverUrl: HOME, serverKey: PAIRED_KEY },
+        { code: CODE, source: "scanner" },
+      ),
+    ).toEqual({ kind: "failed", message: "code" });
+    expect(saves).toEqual([]);
+  });
+
+  it("sends no code to a server that needs plain HTTP before the user accepts it", async () => {
+    const plain: DirectServerCheck = {
+      kind: "needs-plain-http",
+      serverUrl: HOME,
+      message: "plain",
+    };
+    const { connect, steps } = setup({ profiles: [], check: plain });
+    expect(
+      await connect.connect(
+        { serverUrl: HOME, serverKey: null },
+        { code: CODE, source: "typed" },
+      ),
+    ).toEqual(plain);
+    expect(steps).toEqual(["check"]);
+  });
+});

@@ -110,6 +110,31 @@ describe("saving a server", () => {
     ).toEqual(other);
   });
 
+  it("repairs the chosen one of two saved servers at one address", () => {
+    const twin = { ...saved, id: "twin" };
+    expect(
+      plan({
+        profiles: [saved, twin],
+        repairProfileId: "twin",
+        serverUrl: saved.serverUrl,
+        source: "typed",
+      }).profile,
+    ).toEqual(twin);
+  });
+
+  it("does not put a server without a key in place of one that has it", () => {
+    const pinned = { ...saved, serverKey: PAIRED_KEY };
+    expect(
+      plan({
+        profiles: [pinned],
+        repairProfileId: pinned.id,
+        serverUrl: "http://192.168.1.77:38886",
+        serverKey: null,
+        source: "scanner",
+      }).profile,
+    ).toBeNull();
+  });
+
   it("adds an unknown server without a question", () => {
     expect(
       plan({ serverUrl: "https://192.168.1.99:38886", serverKey: OTHER_KEY }),
