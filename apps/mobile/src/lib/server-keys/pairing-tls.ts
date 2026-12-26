@@ -11,6 +11,8 @@ import type { PinnedTls, ServerIdentity } from "./pinned-tls";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const NONCE_BYTES = 32;
+const EXPO_ERROR =
+  /^Call to function '[^']*' has been rejected\.\s*→ Caused by: (?:(?:\w+\.)+\w+: )?(.+)$/su;
 
 export class WrongServerError extends Error {
   constructor() {
@@ -38,6 +40,16 @@ function randomNonce(): string {
   const bytes = new Uint8Array(NONCE_BYTES);
   globalThis.crypto.getRandomValues(bytes);
   return base64UrlEncode(bytes);
+}
+
+async function withPlainErrors<T>(answer: Promise<T>): Promise<T> {
+  try {
+    return await answer;
+  } catch (error) {
+    const cause =
+      error instanceof Error ? EXPO_ERROR.exec(error.message)?.[1] : undefined;
+    throw cause === undefined ? error : new Error(cause, { cause: error });
+  }
 }
 
 async function untilAborted<T>(
@@ -71,14 +83,16 @@ export function createPairingTls(
     async (input, init) => {
       const response = await untilAborted(
         () =>
-          tls.sendPinnedRequest({
-            url: String(input),
-            method: init?.method ?? "GET",
-            headers: Object.fromEntries(new Headers(init?.headers)),
-            body: typeof init?.body === "string" ? init.body : null,
-            serverKey,
-            timeoutMs: REQUEST_TIMEOUT_MS,
-          }),
+          withPlainErrors(
+            tls.sendPinnedRequest({
+              url: String(input),
+              method: init?.method ?? "GET",
+              headers: Object.fromEntries(new Headers(init?.headers)),
+              body: typeof init?.body === "string" ? init.body : null,
+              serverKey,
+              timeoutMs: REQUEST_TIMEOUT_MS,
+            }),
+          ),
         init?.signal,
       );
       if (response === null) throw new WrongServerError();
@@ -91,7 +105,8 @@ export function createPairingTls(
 
   return {
     fetchWithKey,
-    readServerIdentity: (url) => tls.readServerIdentity(serverAddress(url)),
+    readServerIdentity: (url) =>
+      withPlainErrors(tls.readServerIdentity(serverAddress(url))),
     async serverProvesCode({ code, serverKey, serverUrl }) {
       const clientNonce = randomNonce();
       const response = await fetchWithKey(serverKey)(
@@ -117,18 +132,20 @@ export function createPairingTls(
         return false;
       }
       for (const { expiresAt, mac, salt } of proof.data.candidates) {
-        const matches = await tls.matchesPairingCodeMac({
-          ...PAIRING_PROOF_SCRYPT,
-          code: normalizePairingCode(code),
-          mac: toBase64(mac),
-          message: pairingProofMessage({
-            clientNonce,
-            expiresAt,
-            salt,
-            serverKey,
+        const matches = await withPlainErrors(
+          tls.matchesPairingCodeMac({
+            ...PAIRING_PROOF_SCRYPT,
+            code: normalizePairingCode(code),
+            mac: toBase64(mac),
+            message: pairingProofMessage({
+              clientNonce,
+              expiresAt,
+              salt,
+              serverKey,
+            }),
+            salt: toBase64(salt),
           }),
-          salt: toBase64(salt),
-        });
+        );
         if (matches) return true;
       }
       return false;
