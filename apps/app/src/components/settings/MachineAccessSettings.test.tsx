@@ -278,6 +278,37 @@ it("shows the phone only ready routes, and every plugin route's section", () => 
   expect(screen.getByText("relay-plugin pairing")).toBeTruthy();
 });
 
+it("shows the phone the encrypted address when plain HTTP is off", () => {
+  setProviders([
+    { ...LAN, availability: { status: "unavailable", message: "No address" } },
+    MANUAL,
+  ]);
+  publish((config) => ({
+    ...config,
+    generalSettings: {
+      ...config.generalSettings,
+      localNetworkPlainHttpEnabled: false,
+    },
+    serverAccess: {
+      ...config.serverAccess,
+      localNetwork: {
+        ...config.serverAccess.localNetwork,
+        encryptedUrls: ["https://10.0.0.5:1"],
+      },
+    },
+  }));
+  render(
+    <TooltipProvider>
+      <MemoryRouter>
+        <MobileServerAccess renderPluginSettings={() => null} />
+      </MemoryRouter>
+    </TooltipProvider>,
+  );
+  expect(
+    screen.getByRole("list", { name: "Ready routes" }).textContent,
+  ).toContain("https://10.0.0.5:1");
+});
+
 it("shows the server key and lets the owner refuse unencrypted HTTP on the local network", () => {
   setProviders([ready(LAN, "http://10.0.0.5:1"), RELAY, MANUAL]);
   publish((config) => ({

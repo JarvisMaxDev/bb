@@ -69,7 +69,7 @@ export interface MachineAccessState {
 }
 
 const LOCAL_NETWORK_TRUST_WARNING =
-  "Not encrypted for browsers, older phone apps and Windows machines: anyone on this network can read that traffic. Only add it on a network you trust. macOS and Linux machines connect encrypted when you add or reconnect them, and so does the current bb phone app.";
+  "Not encrypted for browsers, Windows machines, and phones or computers that were added before encryption: anyone on this network can read that traffic. Only add it on a network you trust. macOS and Linux machines and the bb phone app connect encrypted when you add or reconnect them.";
 const LOCAL_NETWORK_ENCRYPTED_ONLY_NOTE =
   "Only encrypted connections are accepted. Windows machines can't use this route yet, phones need a bb app that supports encryption, and browsers show a certificate warning. A phone, macOS or Linux machine that was added before encryption has to be connected again.";
 
@@ -425,6 +425,18 @@ function RoutesOn({
   );
 }
 
+function reachableUrls(
+  { access, plainHttpEnabled }: MachineAccessState,
+  provider: MachineAccessRoute["provider"],
+): readonly string[] {
+  const encrypted = access?.localNetwork.encryptedUrls ?? [];
+  return provider.routeKind === "local-network" &&
+    !plainHttpEnabled &&
+    encrypted.length > 0
+    ? encrypted
+    : provider.urls;
+}
+
 function RouteRow({
   machineAccess,
   route,
@@ -441,11 +453,9 @@ function RouteRow({
   const { disabled } = machineAccess;
   const manual = provider.id === MANUAL_SERVER_ACCESS_PROVIDER_ID;
   const localNetwork = provider.routeKind === "local-network";
-  const encryptedUrls = machineAccess.access?.localNetwork.encryptedUrls ?? [];
-  const encryptedOnly =
-    localNetwork && !machineAccess.plainHttpEnabled && encryptedUrls.length > 0;
+  const urls = reachableUrls(machineAccess, provider);
+  const encryptedOnly = urls !== provider.urls;
   const broken = availability.status === "unavailable" && !encryptedOnly;
-  const urls = encryptedOnly ? encryptedUrls : provider.urls;
   const [editing, setEditing] = useState(
     manual && hasManualEdit(machineAccess),
   );
@@ -741,11 +751,16 @@ export function MobileServerAccessContent({
   renderPluginSettings: (pluginId: string) => ReactNode;
 }) {
   const title = "Connect your phone";
-  const readyRoutes = machineAccess.routes.filter(
-    ({ provider }) =>
-      provider.availability.status === "available" &&
-      (provider.routeKind !== "local-network" || provider.urls.length > 0),
-  );
+  const readyRoutes = machineAccess.routes
+    .map(({ provider }) => ({
+      provider,
+      urls: reachableUrls(machineAccess, provider),
+    }))
+    .filter(({ provider, urls }) =>
+      provider.routeKind === "local-network"
+        ? urls.length > 0
+        : provider.availability.status === "available",
+    );
   return (
     <section aria-label={title} className="space-y-3">
       <div>
@@ -780,7 +795,7 @@ export function MobileServerAccessContent({
               aria-label="Ready routes"
               className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2"
             >
-              {readyRoutes.map(({ provider }) => (
+              {readyRoutes.map(({ provider, urls }) => (
                 <li
                   key={provider.id}
                   aria-label={provider.displayName}
@@ -789,8 +804,8 @@ export function MobileServerAccessContent({
                   <span className="shrink-0 text-foreground">
                     {provider.displayName}
                   </span>
-                  {provider.urls.length > 0 ? (
-                    <RouteAddresses urls={provider.urls} />
+                  {urls.length > 0 ? (
+                    <RouteAddresses urls={urls} />
                   ) : (
                     <span className="min-w-0 break-words text-xs text-subtle-foreground [overflow-wrap:anywhere]">
                       {provider.description}

@@ -197,6 +197,7 @@ function PairingPanel({
             )}
           >
             <QrCodeImage
+              key={link}
               value={link}
               alt={
                 client === "app"
