@@ -1,0 +1,174 @@
+package app.getbb.pinnedtls;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.util.Log;
+import android.webkit.CookieManager;
+import android.webkit.MimeTypeMap;
+import android.widget.Toast;
+import com.facebook.react.modules.core.PermissionAwareActivity;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+/**
+ * Saves a file of a paired server to Downloads. Android's DownloadManager runs in another process
+ * and refuses bb's certificate.
+ */
+final class PinnedDownload {
+  private static final int PERMISSION_REQUEST = 0xbb;
+  private static final int TIMEOUT_MS = 30_000;
+
+  private final Activity activity;
+  private final Context context;
+  private final String url;
+  private final String userAgent;
+  private final String fileName;
+
+  PinnedDownload(Activity activity, String url, String userAgent, String fileName) {
+    this.activity = activity;
+    this.context = activity.getApplicationContext();
+    this.url = url;
+    this.userAgent = userAgent;
+    this.fileName = fileName;
+  }
+
+  void start() {
+    if (Build.VERSION.SDK_INT >= 29
+        || activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            == PackageManager.PERMISSION_GRANTED) {
+      run();
+      return;
+    }
+    ((PermissionAwareActivity) activity)
+        .requestPermissions(
+            new String[] {Manifest.permission.WRITE_EXTERNAL_STORAGE},
+            PERMISSION_REQUEST,
+            (code, permissions, results) -> {
+              if (code != PERMISSION_REQUEST) return false;
+              if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) run();
+              else tell("Allow bb to use storage to download files");
+              return true;
+            });
+  }
+
+  private void run() {
+    String cookie = CookieManager.getInstance().getCookie(url);
+    tell("Downloading " + fileName);
+    new Thread(
+            () -> {
+              try {
+                save(cookie);
+                tell("Saved " + fileName + " to Downloads");
+              } catch (IOException | RuntimeException error) {
+                Log.w("BBDownload", "Could not save the file", error);
+                tell("Could not download " + fileName);
+              }
+            },
+            "BBDownload")
+        .start();
+  }
+
+  private void save(String cookie) throws IOException {
+    HttpURLConnection http = PinnedTls.shared.open(new URL(url));
+    try {
+      http.setInstanceFollowRedirects(false);
+      http.setConnectTimeout(TIMEOUT_MS);
+      http.setReadTimeout(TIMEOUT_MS);
+      http.setRequestProperty("User-Agent", userAgent);
+      if (cookie != null) http.setRequestProperty("Cookie", cookie);
+      if (http.getResponseCode() != 200) {
+        throw new IOException("The server answered " + http.getResponseCode());
+      }
+      try (InputStream input = http.getInputStream()) {
+        if (Build.VERSION.SDK_INT >= 29) saveToMediaStore(input);
+        else saveToPublicFolder(input);
+      }
+    } finally {
+      http.disconnect();
+    }
+  }
+
+  private void saveToMediaStore(InputStream input) throws IOException {
+    ContentResolver resolver = context.getContentResolver();
+    ContentValues pending = new ContentValues();
+    pending.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+    pending.put(MediaStore.MediaColumns.IS_PENDING, 1);
+    Uri file = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, pending);
+    if (file == null) throw new IOException("Downloads are not available");
+    boolean saved = false;
+    try (OutputStream output = resolver.openOutputStream(file)) {
+      if (output == null) throw new IOException("Downloads are not available");
+      copy(input, output);
+      saved = true;
+    } finally {
+      if (!saved) resolver.delete(file, null, null);
+    }
+    ContentValues done = new ContentValues();
+    done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+    resolver.update(file, done, null, null);
+  }
+
+  private void saveToPublicFolder(InputStream input) throws IOException {
+    File folder =
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+    if (!folder.isDirectory() && !folder.mkdirs()) {
+      throw new IOException("Downloads are not available");
+    }
+    int dot = fileName.lastIndexOf('.');
+    String extension = dot > 0 ? fileName.substring(dot) : "";
+    String name = fileName.substring(0, fileName.length() - extension.length());
+    File file = new File(folder, fileName);
+    for (int copy = 1; !file.createNewFile(); copy++) {
+      file = new File(folder, name + " (" + copy + ")" + extension);
+    }
+    boolean saved = false;
+    try (OutputStream output = new FileOutputStream(file)) {
+      copy(input, output);
+      saved = true;
+    } finally {
+      if (!saved) file.delete();
+    }
+    String type =
+        extension.isEmpty()
+            ? null
+            : MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.substring(1));
+    DownloadManager downloads =
+        (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+    downloads.addCompletedDownload(
+        file.getName(),
+        file.getName(),
+        true,
+        type == null ? "application/octet-stream" : type,
+        file.getPath(),
+        file.length(),
+        true);
+  }
+
+  private static void copy(InputStream input, OutputStream output) throws IOException {
+    byte[] bytes = new byte[16384];
+    for (int count = input.read(bytes); count != -1; count = input.read(bytes)) {
+      output.write(bytes, 0, count);
+    }
+  }
+
+  private void tell(String message) {
+    new Handler(Looper.getMainLooper())
+        .post(() -> Toast.makeText(context, message, Toast.LENGTH_LONG).show());
+  }
+}

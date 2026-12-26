@@ -19,6 +19,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type Ref,
 } from "react";
 import { AppState, BackHandler, Platform, View } from "react-native";
@@ -29,6 +30,8 @@ import { revealApp, useProfiles } from "@/app-shell";
 import {
   getDeviceAccessStore,
   getDeviceAuthRegistry,
+  getServerKeyGuard,
+  guardedFetch,
   nativeDeviceCrypto,
   nativeSessionCache,
 } from "@/lib/native";
@@ -75,7 +78,7 @@ const ANDROID_VERSION_CODE = Number(nativeBuildVersion);
 
 const IDLE_SESSION = { status: "idle" } as const;
 
-const adoptionFetch = createMobileFetch((input, init) => fetch(input, init));
+const adoptionFetch = createMobileFetch(guardedFetch);
 
 export function ProfileWebViewScreen() {
   const { tokens } = useTheme();
@@ -96,6 +99,16 @@ export function ProfileWebViewScreen() {
 
   const profile = activeProfile;
   const session = connection?.session ?? IDLE_SESSION;
+  const serverKeyGuard = getServerKeyGuard();
+  const serverUrl = profile?.serverUrl ?? null;
+  const needsEncryption = useSyncExternalStore(
+    serverKeyGuard.subscribe,
+    () => serverUrl !== null && serverKeyGuard.needsEncryption(serverUrl),
+  );
+  const serverRefused = useSyncExternalStore(
+    serverKeyGuard.subscribe,
+    () => serverUrl !== null && serverKeyGuard.isRefused(serverUrl),
+  );
   const webViewRef = useRef<WebView>(null);
   const canGoBack = useRef(false);
   const pageNavigates = useRef(false);
@@ -158,6 +171,16 @@ export function ProfileWebViewScreen() {
     router.push(settingsSectionHref("device"));
   }, [router]);
 
+  const openExternal = useCallback(
+    async (url: string) => {
+      if (!isExternallyOpenable(url) || serverKeyGuard.refusesPlainHttp(url)) {
+        return;
+      }
+      await Linking.openURL(url).catch(() => undefined);
+    },
+    [serverKeyGuard],
+  );
+
   const onFileDownload = useShellFileSaver();
 
   const voiceServerUrl =
@@ -180,6 +203,7 @@ export function ProfileWebViewScreen() {
       if (screen === "device-settings") openDeviceSettings();
       if (screen === "add-server") router.push("/settings/servers/add");
     },
+    onOpenExternal: openExternal,
     onRenewSession: () => getActiveProfileConnector().renewBrowserSession(),
     onAdoptDevice: async (code) => {
       if (profile?.mode !== "direct" || profile.access !== null) return false;
@@ -342,9 +366,11 @@ export function ProfileWebViewScreen() {
   }, [profile, safeArea, sourceUrl, voiceServerUrl]);
 
   const retry = useCallback(() => {
+    if (serverUrl !== null) serverKeyGuard.forgetAnswers(serverUrl);
+    void getActiveProfileConnector().renewBrowserSession();
     setLoad({ kind: "loading" });
     setReloadKey((value) => value + 1);
-  }, []);
+  }, [serverKeyGuard, serverUrl]);
 
   const screen = resolveShellScreenState({
     storeReady: status === "ready",
@@ -353,6 +379,11 @@ export function ProfileWebViewScreen() {
     requiresSession: profile?.mode === "connect",
     session,
     load,
+    server: needsEncryption
+      ? "needs-encryption"
+      : serverRefused
+        ? "refused"
+        : "expected",
   });
 
   const showsFailure = revealsShellFailure(screen, profile?.mode === "connect");
@@ -387,12 +418,12 @@ export function ProfileWebViewScreen() {
             <Text className="text-center text-sm text-muted-foreground">
               {screen.detail}
             </Text>
-            {screen.action === "retry" ? (
+            {screen.actions.includes("retry") ? (
               <Button testID="shell-retry" onPress={retry}>
                 Try again
               </Button>
             ) : null}
-            {screen.action === "re-pair" ? (
+            {screen.actions.includes("re-pair") ? (
               <Button
                 testID="shell-repair"
                 onPress={() =>
@@ -479,9 +510,7 @@ export function ProfileWebViewScreen() {
             return true;
           }
           if (isShellNavigation(request.url, profile.serverUrl)) return true;
-          if (isExternallyOpenable(request.url)) {
-            void Linking.openURL(request.url).catch(() => undefined);
-          }
+          void openExternal(request.url);
           return false;
         }}
         onFileDownload={
@@ -504,7 +533,7 @@ export function ProfileWebViewScreen() {
                     );
                     return;
                   case "external":
-                    void Linking.openURL(targetUrl).catch(() => undefined);
+                    void openExternal(targetUrl);
                     return;
                   case "ignore":
                     return;
@@ -535,6 +564,11 @@ export function ProfileWebViewScreen() {
           const { statusCode } = event.nativeEvent;
           if (statusCode >= 400)
             setLoad({ kind: "http-error", status: statusCode });
+          if (statusCode === 403 && profile.serverUrl.startsWith("http:")) {
+            void guardedFetch(`${profile.serverUrl}/health`).catch(
+              () => undefined,
+            );
+          }
         }}
         onContentProcessDidTerminate={() => {
           bridge.resetVoice();

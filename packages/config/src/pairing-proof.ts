@@ -1,29 +1,22 @@
 import { createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { PAIRING_PROOF_MAX_CANDIDATES, type PairingProof } from "@bb/domain";
+import {
+  normalizePairingCode,
+  PAIRING_PROOF_SCRYPT,
+  PAIRING_PROOF_VERSION,
+  pairingProofMessage,
+} from "./pairing-proof-message.js";
 
-export const PAIRING_PROOF_VERSION = 1;
-const PAIRING_PROOF_PURPOSE = "bb-pairing-proof";
-const PAIRING_CODE_GROUP_LENGTH = 5;
 const RANDOM_BYTES = 32;
 const CODE_KEY_BYTES = 32;
 const SCRYPT_OPTIONS = {
-  N: 2 ** 15,
-  r: 8,
+  N: PAIRING_PROOF_SCRYPT.cost,
+  r: PAIRING_PROOF_SCRYPT.blockSize,
   p: 1,
   maxmem: 64 * 1024 * 1024,
 };
 
 export type { PairingProof };
-
-export function normalizePairingCode(raw: string): string {
-  const compact = raw
-    .toUpperCase()
-    .replace(/[\s-]/gu, "")
-    .replace(/O/gu, "0")
-    .replace(/[IL]/gu, "1");
-  if (compact.length !== PAIRING_CODE_GROUP_LENGTH * 2) return compact;
-  return `${compact.slice(0, PAIRING_CODE_GROUP_LENGTH)}-${compact.slice(PAIRING_CODE_GROUP_LENGTH)}`;
-}
 
 export function randomPairingProofValue(): string {
   return randomBytes(RANDOM_BYTES).toString("base64url");
@@ -57,16 +50,7 @@ export function pairingProofMac(
   },
 ): string {
   return createHmac("sha256", codeKey)
-    .update(
-      JSON.stringify([
-        PAIRING_PROOF_PURPOSE,
-        PAIRING_PROOF_VERSION,
-        signed.clientNonce,
-        signed.salt,
-        signed.serverKey,
-        signed.expiresAt,
-      ]),
-    )
+    .update(pairingProofMessage(signed))
     .digest("base64url");
 }
 

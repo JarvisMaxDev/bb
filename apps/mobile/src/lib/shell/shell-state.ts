@@ -14,7 +14,7 @@ export type ShellScreenState =
       kind: "error";
       title: string;
       detail: string;
-      action: "retry" | "re-pair";
+      actions: readonly ("retry" | "re-pair")[];
     };
 
 interface ShellScreenInput {
@@ -24,6 +24,7 @@ interface ShellScreenInput {
   requiresSession: boolean;
   session: SessionState;
   load: ShellLoadPhase;
+  server: "expected" | "refused" | "needs-encryption";
 }
 
 export function resolveShellScreenState(
@@ -38,6 +39,24 @@ export function resolveShellScreenState(
   if (!input.hasProfile) {
     return { kind: "loading", message: "Opening server" };
   }
+  if (input.server === "needs-encryption") {
+    return {
+      kind: "error",
+      title: "This server is encrypted now",
+      detail:
+        "This saved server still uses its old address without encryption. Pair again to connect encrypted.",
+      actions: ["re-pair", "retry"],
+    };
+  }
+  if (input.server === "refused") {
+    return {
+      kind: "error",
+      title: "This is not the bb you paired with",
+      detail:
+        "Another server answers at this address, so this phone sent it nothing. Check that you are on the right network. If you set bb up again on that computer, pair this phone again.",
+      actions: ["retry", "re-pair"],
+    };
+  }
   switch (input.session.status) {
     case "auth-required":
       return {
@@ -46,14 +65,14 @@ export function resolveShellScreenState(
         detail: input.requiresSession
           ? "bb connect could not renew this phone’s sign-in. Pair again to reconnect."
           : input.session.detail,
-        action: "re-pair",
+        actions: ["re-pair"],
       };
     case "error":
       return {
         kind: "error",
         title: "Cannot reach this server",
         detail: input.session.detail,
-        action: "retry",
+        actions: ["retry"],
       };
     case "authenticating":
       return { kind: "loading", message: "Signing in" };
@@ -71,7 +90,7 @@ export function resolveShellScreenState(
         kind: "error",
         title: "The page did not load",
         detail: input.load.detail,
-        action: "retry",
+        actions: ["retry"],
       };
     case "http-error":
       return { kind: "webview", serverErrorStatus: input.load.status };

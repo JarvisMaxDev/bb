@@ -33,7 +33,7 @@ export async function redirectSystemPath({
         return addServerPathForLink(resolution.serverUrl, resolution.path);
     }
   } catch (error) {
-    console.warn("Could not resolve incoming link", path, error);
+    console.warn("Could not resolve incoming link", error);
     return "/";
   }
 }

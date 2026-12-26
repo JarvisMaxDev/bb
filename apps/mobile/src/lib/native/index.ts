@@ -8,3 +8,8 @@ export {
   getDeviceAuthRegistry,
   nativeDeviceCrypto,
 } from "./device-auth";
+export {
+  getServerKeyGuard,
+  guardedFetch,
+  nativePairingTls,
+} from "./pinned-tls";

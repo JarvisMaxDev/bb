@@ -3,6 +3,7 @@ import {
   parseMobilePairingPayload,
   serverUrlForHandle,
 } from "@bb/connect-client";
+import { parseServerLink } from "@/lib/profiles/server-link";
 
 export const DEFAULT_CONNECT_APEX_URL = "https://getbb.app";
 
@@ -63,7 +64,7 @@ export function parseConnectPairingPayload(
   raw: string,
 ): ConnectPairingInput | null {
   const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
+  if (trimmed.length === 0 || parseServerLink(trimmed) !== null) return null;
   if (trimmed.startsWith("{")) {
     const shared = parseMobilePairingPayload(trimmed);
     if (shared) {

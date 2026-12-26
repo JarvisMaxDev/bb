@@ -11,6 +11,7 @@ import { useProfiles } from "@/app-shell";
 import {
   DEFAULT_CONNECT_APEX_URL,
   describeEnrollmentError,
+  parseConnectPairingPayload,
   redeemEnrollment,
   resolveEnrollmentTarget,
   type ConnectPairingInput,
@@ -25,7 +26,7 @@ import { GroupedScreen } from "../settings/GroupedScreen";
 import { useBadgeColors } from "../settings/settings-badges";
 import { SettingsSection } from "../settings/SettingsRows";
 import { AccountServersList } from "./AccountServersList";
-import { ConnectScanner } from "./ConnectScanner";
+import { QrScanner } from "./QrScanner";
 
 const IS_IOS = process.env.EXPO_OS === "ios";
 
@@ -256,7 +257,15 @@ export function ConnectEnrollScreen() {
           />
         </SettingsSection>
         {scanning ? (
-          <ConnectScanner active={!busy} onScanned={onScanned} />
+          <QrScanner
+            active={!busy}
+            help="Point the camera at the QR code from bb Settings → Mobile → Add mobile device."
+            onScanned={onScanned}
+            parse={(data) => {
+              const input = parseConnectPairingPayload(data);
+              return input === null ? null : { input };
+            }}
+          />
         ) : null}
 
         <SettingsSection

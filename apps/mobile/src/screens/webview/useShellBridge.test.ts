@@ -15,7 +15,6 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 vi.mock("react-native", () => ({
-  Linking: { openURL: vi.fn() },
   Platform: { OS: "ios" },
   Share: { share: vi.fn() },
 }));
@@ -46,6 +45,7 @@ function bridgeInputs() {
     onPath: vi.fn(),
     onCapabilities: vi.fn(),
     onOpenNative: vi.fn(),
+    onOpenExternal: vi.fn(async () => {}),
     onSwitchServer: vi.fn(),
     onRenewSession: vi.fn(),
     onAdoptDevice: vi.fn(),

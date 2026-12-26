@@ -5,7 +5,7 @@ import { useTheme } from "@/theme/ThemeProvider";
 import { useProfiles } from "@/app-shell";
 import { describeError } from "@/lib/describe-error";
 import { haptic } from "@/lib/haptics";
-import type { ServerProfile } from "@/lib/profiles";
+import { usesPlainHttp, type ServerProfile } from "@/lib/profiles";
 import {
   ActionSheet,
   confirmDestructive,
@@ -24,6 +24,11 @@ import {
 } from "./SettingsRows";
 
 const IS_IOS = process.env.EXPO_OS === "ios";
+
+function connectionLabel(profile: ServerProfile): string {
+  if (profile.mode === "connect") return "bb connect";
+  return usesPlainHttp(profile) ? "Not encrypted" : "Direct";
+}
 
 export function ServersScreen() {
   const router = useRouter();
@@ -80,7 +85,7 @@ export function ServersScreen() {
       : []),
     {
       key: "reauth",
-      label: "Sign in again",
+      label: usesPlainHttp(profile) ? "Encrypt" : "Sign in again",
       icon: "Lock" as const,
       onPress: () => {
         router.push(
@@ -165,17 +170,14 @@ export function ServersScreen() {
                     : profile.serverUrl
                         .replace(/^https?:\/\//, "")
                         .replace(/\/$/, "")
+                        .concat(
+                          usesPlainHttp(profile) ? " · Not encrypted" : "",
+                        )
                 }
                 leading={profile.mode === "connect" ? "Globe" : "Laptop"}
-                value={
-                  IS_IOS
-                    ? profile.mode === "connect"
-                      ? "bb connect"
-                      : "Direct"
-                    : undefined
-                }
+                value={IS_IOS ? connectionLabel(profile) : undefined}
                 selected={profile.id === activeProfile?.id}
-                accessibilityLabel={`${profile.label}, ${profile.mode === "connect" ? "bb connect" : "Direct"}, ${profile.serverUrl}`}
+                accessibilityLabel={`${profile.label}, ${connectionLabel(profile)}, ${profile.serverUrl}`}
                 trailing={
                   IS_IOS ? (
                     profile.id === activeProfile?.id ? (

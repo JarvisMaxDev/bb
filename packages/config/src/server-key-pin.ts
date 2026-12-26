@@ -1,3 +1,4 @@
+export const ENCRYPTION_REQUIRED_HEADER = "x-bb-encryption-required";
 const PIN_BYTES = 32;
 const BASE64_PIN_PATTERN = /^[A-Za-z0-9+/]{43}=$/u;
 const PAIRING_PATH = "/pair";
@@ -76,6 +77,22 @@ export function formatPairingLink(args: {
   const key =
     args.serverKey === null ? "" : `&key=${linkServerKey(args.serverKey)}`;
   return `${args.origin}${PAIRING_PATH}#code=${encodeURIComponent(args.code)}${key}`;
+}
+
+const APP_PAIRING_URL = "bb://settings/servers/add";
+
+export function formatAppPairingLink(args: {
+  origin: string;
+  code: string;
+  serverKey: string | null;
+}): string {
+  const params = new URLSearchParams({
+    serverUrl:
+      args.serverKey === null ? args.origin : encryptedOrigin(args.origin),
+    code: args.code,
+    ...(args.serverKey === null ? {} : { key: linkServerKey(args.serverKey) }),
+  });
+  return `${APP_PAIRING_URL}?${params.toString()}`;
 }
 
 export interface PairingLink {

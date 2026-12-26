@@ -9,15 +9,11 @@ import {
   type ShellToPageEvent,
 } from "@bb/mobile-bridge";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { Linking, Platform, Share } from "react-native";
+import { Platform, Share } from "react-native";
 import type { WebView, WebViewMessageEvent } from "react-native-webview";
 import { describeError } from "@/lib/describe-error";
 import { haptic } from "@/lib/haptics";
-import {
-  buildBridgeSharePayload,
-  isExternallyOpenable,
-  isShellNavigation,
-} from "@/lib/shell";
+import { buildBridgeSharePayload, isShellNavigation } from "@/lib/shell";
 import { updateAppBadgeCount } from "@/notifications/AppBadgeSync";
 import { ShellVoiceRecorder } from "@/lib/shell/voice-recorder";
 
@@ -27,6 +23,7 @@ export interface ShellBridgeCallbacks {
   onPath(path: string): void;
   onCapabilities(capabilities: readonly PageCapability[]): void;
   onOpenNative(screen: NativeScreen): void;
+  onOpenExternal(url: string): Promise<void>;
   onSwitchServer(id: string): void;
   onRenewSession(): Promise<boolean>;
   onAdoptDevice(code: string): Promise<boolean>;
@@ -93,8 +90,7 @@ export function useShellBridge(
           callbacksRef.current.onSwitchServer(message.id);
           return;
         case "open-external": {
-          if (!isExternallyOpenable(message.url)) return;
-          await Linking.openURL(message.url).catch(() => undefined);
+          await callbacksRef.current.onOpenExternal(message.url);
           return;
         }
         case "request": {

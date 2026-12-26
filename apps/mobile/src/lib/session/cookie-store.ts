@@ -4,7 +4,7 @@ import type { DeviceBrowserSession } from "../device-auth";
 export interface SessionCookieSpec {
   name: string;
   value: string;
-  domain: string;
+  domain?: string;
   path: string;
   secure: boolean;
   httpOnly: boolean;
@@ -18,6 +18,8 @@ export interface CookieStoreLike {
     useWebKit: boolean,
   ): Promise<unknown>;
 }
+
+const HOST_ONLY_COOKIE_PREFIX = "__Host-";
 
 function cookieDomainMatches(domain: string, host: string): boolean {
   const bare = domain.replace(/^\./u, "").toLowerCase();
@@ -58,12 +60,25 @@ export function deviceBrowserCookieSpec(
   return {
     name: session.cookieName,
     value: session.token,
-    domain: url.hostname,
+    ...(session.cookieName.startsWith(HOST_ONLY_COOKIE_PREFIX)
+      ? {}
+      : { domain: url.hostname }),
     path: "/",
     secure: url.protocol === "https:",
     httpOnly: true,
     expires: cookieExpiry(session.expiresAt),
   };
+}
+
+export function setCookieHeader(cookie: SessionCookieSpec): string {
+  return [
+    `${cookie.name}=${cookie.value}`,
+    ...(cookie.domain === undefined ? [] : [`Domain=${cookie.domain}`]),
+    `Path=${cookie.path}`,
+    `Expires=${new Date(cookie.expires).toUTCString()}`,
+    ...(cookie.secure ? ["Secure"] : []),
+    ...(cookie.httpOnly ? ["HttpOnly"] : []),
+  ].join("; ");
 }
 
 async function installCookieSpec(

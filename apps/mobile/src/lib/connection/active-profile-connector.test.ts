@@ -38,6 +38,7 @@ const direct: DirectServerProfile = {
   label: "Simulator",
   createdAt: 0,
   access: null,
+  serverKey: null,
 };
 
 const connect: ConnectServerProfile = {

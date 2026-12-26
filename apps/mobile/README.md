@@ -180,8 +180,31 @@ EXPO_PUBLIC_BB_SERVER_URL=http://127.0.0.1:<port> pnpm dev   # Metro (dev-client
 
 The iOS Simulator shares the Mac loopback, so `pnpm dev` (repo root) or
 `pnpm dev` gives a server URL that works as-is. Physical
-phones need a Tailscale Serve URL, bb connect, or a temporary
-`BB_SERVER_BIND_HOST=0.0.0.0`.
+phones need a Tailscale Serve URL, bb connect, or the Local network route
+(`bb server access add local-network`), whose QR code for the app is in
+Settings → Devices.
+
+## Encrypted local network
+
+A bb server on the local network has its own key and no certificate authority.
+`modules/bb-pinned-tls` is a local Expo module that lets the app accept exactly
+that key for that address:
+
+- It holds the table of `host:port` → key that `src/lib/server-keys` fills from
+  the saved servers. An address that is not in the table gets the system's
+  normal certificate check, so bb connect and Tailscale are not affected.
+- It covers fetch, WebSocket and the web view, plus downloads on Android. The
+  web view asks it through `patches/react-native-webview@*.patch`, which holds
+  only the calls.
+- It reads the key of an unknown server without sending a request and computes
+  the pairing proof, so a typed code goes only to a server that knows it.
+
+`test-vectors/pairing.json` in the module is shared by the Node, Swift and
+Java tests. The Swift part needs `swiftc` and the Java part a JDK 17 (`JAVA_HOME`);
+each is skipped without its tool. The module relies on hooks inside Expo, React
+Native and the web view: `src/lib/server-keys/platform-hooks.test.ts` fails when
+an update changes one of them. After such an update, check on a built app that a
+server with another key is refused before you change the test.
 
 ## E2E (Maestro)
 

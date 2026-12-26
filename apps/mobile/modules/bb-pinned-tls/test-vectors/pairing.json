@@ -1,0 +1,26 @@
+{
+  "certificate": {
+    "pem": "-----BEGIN CERTIFICATE-----\nMIIBJTCBzKADAgECAhA/Rcw9bUhpZ7vmaYLbJ3OcMAoGCCqGSM49BAMCMBQxEjAQ\nBgNVBAMMCWJiIHNlcnZlcjAgFw0yNTAxMDEwMDAwMDBaGA85OTk5MTIzMTIzNTk1\nOVowFDESMBAGA1UEAwwJYmIgc2VydmVyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcD\nQgAEwLT11p/3OnZ+LrM08upZF1CyGhq3c+37Y6uugOfSqNJr60PSi+EMF9RRo7ta\n1SZXcjL8wpzlgVp3I7pURCnKdDAKBggqhkjOPQQDAgNIADBFAiBHUufxjEtoumxd\nZbXlrTBDjZ/YxQiV3dA1YpG9Scl5PgIhAJzPQXLXJNPqgaccT9cY/HrFDcuClqcL\nTtTkJI5Ttvui\n-----END CERTIFICATE-----\n",
+    "serverKey": "+YvYVeOu5wV+diNhVKlvVH7zWpnOG4SFhdKVVTgVBNc="
+  },
+  "codes": [
+    {
+      "typed": "abcde fghlk",
+      "code": "ABCDE-FGH1K",
+      "clientNonce": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+      "salt": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+      "serverKey": "+YvYVeOu5wV+diNhVKlvVH7zWpnOG4SFhdKVVTgVBNc=",
+      "expiresAt": 1800000000001,
+      "mac": "19L7VUv3axXakpWAgjuZ2EhMrqZtTXwDkT7xI4Hk7gM"
+    },
+    {
+      "typed": "o1234 56789",
+      "code": "01234-56789",
+      "clientNonce": "TU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU0",
+      "salt": "Tk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk4",
+      "serverKey": "+YvYVeOu5wV+diNhVKlvVH7zWpnOG4SFhdKVVTgVBNc=",
+      "expiresAt": 1800000000077,
+      "mac": "pKgL8ac8esqO6czc32W7lIZUOWVLpuQQMnDqRYfasZk"
+    }
+  ]
+}

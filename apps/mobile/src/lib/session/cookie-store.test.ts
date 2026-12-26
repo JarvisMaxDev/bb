@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { deviceBrowserCookieSpec, sessionCookieSpec } from "./cookie-store";
+import {
+  deviceBrowserCookieSpec,
+  sessionCookieSpec,
+  setCookieHeader,
+} from "./cookie-store";
 
 const session = {
   cookie: {
@@ -89,5 +93,27 @@ describe("deviceBrowserCookieSpec", () => {
     expect(
       deviceBrowserCookieSpec(session, "https://mac.tail.ts.net"),
     ).toMatchObject({ domain: "mac.tail.ts.net", secure: true });
+  });
+
+  it("leaves the domain out of a host-only cookie, which browsers reject otherwise", () => {
+    const cookie = deviceBrowserCookieSpec(
+      {
+        token: "bbs_child",
+        cookieName: "__Host-bb_session_38886",
+        expiresAt: Date.UTC(2026, 10, 19, 13),
+      },
+      "https://192.168.1.20:38886",
+    );
+    expect(cookie).toEqual({
+      name: "__Host-bb_session_38886",
+      value: "bbs_child",
+      path: "/",
+      secure: true,
+      httpOnly: true,
+      expires: "2026-11-19T13:00:00.000+00:00",
+    });
+    expect(setCookieHeader(cookie)).toBe(
+      "__Host-bb_session_38886=bbs_child; Path=/; Expires=Thu, 19 Nov 2026 13:00:00 GMT; Secure; HttpOnly",
+    );
   });
 });

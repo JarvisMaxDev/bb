@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { PAIRED_KEY } from "../server-keys/fake-pinned-tls";
 import { createProfileStore, profileStorageKey } from "./profile-store";
 import { createMemorySecureStorage } from "./secure-storage";
 import { createServerMovedProfileHandler } from "./server-moved";
@@ -13,6 +14,7 @@ async function setup() {
   let counter = 0;
   const store = createProfileStore({
     storage,
+    applyServerKeys: () => {},
     now: () => 1_700_000_000_000,
     generateId: () => `id-${++counter}`,
   });
@@ -21,6 +23,7 @@ async function setup() {
     serverUrl: "http://192.168.1.20:38886",
     label: "Laptop",
     access: null,
+    serverKey: null,
   });
   const connect = await store.addProfile({
     mode: "connect",
@@ -61,9 +64,26 @@ describe("server moved profile handler", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it("asks to pair again instead of moving a server with a key", async () => {
+    const { direct, handler, notify, store } = await setup();
+    await store.updateProfile(direct.id, {
+      serverUrl: "https://192.168.1.20:38886",
+      serverKey: PAIRED_KEY,
+    });
+    await expect(handler.handle(direct.id, MOVED)).resolves.toBe(false);
+    await expect(handler.handle(direct.id, MOVED)).resolves.toBe(false);
+    expect(store.listProfiles()[0]).toMatchObject({
+      serverUrl: "https://192.168.1.20:38886",
+      serverKey: PAIRED_KEY,
+    });
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Pair this phone with it again"),
+    );
+  });
+
   it("updates once when several requests see the move at the same time", async () => {
     const { direct, handler, notify, store } = await setup();
-    const updateProfile = vi.spyOn(store, "updateProfile");
+    const followMovedServer = vi.spyOn(store, "followMovedServer");
 
     const results = await Promise.all([
       handler.handle(direct.id, MOVED),
@@ -72,7 +92,7 @@ describe("server moved profile handler", () => {
     ]);
 
     expect(results).toEqual([true, false, false]);
-    expect(updateProfile).toHaveBeenCalledOnce();
+    expect(followMovedServer).toHaveBeenCalledOnce();
     expect(notify).toHaveBeenCalledOnce();
   });
 
@@ -86,7 +106,7 @@ describe("server moved profile handler", () => {
 
   it("keeps handling later moves after a failed update", async () => {
     const { direct, handler, notify, store } = await setup();
-    vi.spyOn(store, "updateProfile").mockRejectedValueOnce(
+    vi.spyOn(store, "followMovedServer").mockRejectedValueOnce(
       new Error("keychain locked"),
     );
 

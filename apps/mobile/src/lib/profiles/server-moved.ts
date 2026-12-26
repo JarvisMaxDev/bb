@@ -6,7 +6,7 @@ export interface ServerMovedProfileHandler {
 }
 
 export interface CreateServerMovedProfileHandlerDeps {
-  store: Pick<ProfileStore, "listProfiles" | "load" | "updateProfile">;
+  store: Pick<ProfileStore, "followMovedServer" | "listProfiles" | "load">;
   notify(message: string): void;
 }
 
@@ -14,6 +14,7 @@ export function createServerMovedProfileHandler(
   deps: CreateServerMovedProfileHandlerDeps,
 ): ServerMovedProfileHandler {
   let chain: Promise<unknown> = Promise.resolve();
+  const announced = new Set<string>();
 
   async function apply(
     profileId: string,
@@ -30,7 +31,19 @@ export function createServerMovedProfileHandler(
     ) {
       return false;
     }
-    await deps.store.updateProfile(profileId, { serverUrl: moved.serverUrl });
+    if (profile.serverKey !== null) {
+      const move = `${profileId} ${moved.serverUrl}`;
+      if (!announced.has(move)) {
+        announced.add(move);
+        deps.notify(
+          `Server moved to ${moved.toHostName}. Pair this phone with it again.`,
+        );
+      }
+      return false;
+    }
+    if (!(await deps.store.followMovedServer(profileId, moved.serverUrl))) {
+      return false;
+    }
     deps.notify(`Server moved to ${moved.toHostName}`);
     return true;
   }

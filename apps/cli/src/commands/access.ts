@@ -1,6 +1,7 @@
 import { isLoopbackHostname } from "@bb/config/loopback";
 import {
   encryptedOrigin,
+  formatAppPairingLink,
   formatPairingLink,
   pairingLinkTarget,
   type PairingLinkTarget,
@@ -141,12 +142,19 @@ export function registerAccessCommands(
           target === null
             ? null
             : formatPairingLink({ ...target, code: pairing.code });
+        const appLink =
+          target === null
+            ? null
+            : formatAppPairingLink({ ...target, code: pairing.code });
         if (opts.open && link !== null) openUrlInBrowser(link);
-        if (outputJson(opts, { ...pairing, link })) return;
+        if (outputJson(opts, { ...pairing, link, appLink })) return;
         console.log(`Pairing code: ${pairing.code}`);
         console.log(`Expires: ${formatTime(pairing.expiresAt)}`);
         console.log("Open bb on the other device and enter this code.");
         if (link !== null) console.log(`Sign-in link: ${link}`);
+        if (appLink !== null) {
+          console.log(`Link for the bb phone app: ${appLink}`);
+        }
         if (target !== null && target.serverKey !== null) {
           console.log(
             'For an encrypted connection from another computer\'s CLI, run `bb access login "<sign-in link>"` there. In bb Desktop, paste the link under Server → Add Server.',

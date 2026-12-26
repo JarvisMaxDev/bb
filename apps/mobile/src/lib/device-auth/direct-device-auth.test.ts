@@ -180,6 +180,7 @@ describe("device auth registry", () => {
     const auth = await registry.forProfile({
       id: "profile-created-after-pairing",
       mode: "direct",
+      serverKey: null,
       serverUrl: FAKE_SERVER_URL,
       label: "LAN",
       createdAt: clock.now,
