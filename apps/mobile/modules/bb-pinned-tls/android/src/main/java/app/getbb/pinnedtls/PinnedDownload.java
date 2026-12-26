@@ -25,6 +25,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Saves a file of a paired server to Downloads. Android's DownloadManager runs in another process
@@ -33,6 +35,9 @@ import java.net.URL;
 final class PinnedDownload {
   private static final int PERMISSION_REQUEST = 0xbb;
   private static final int TIMEOUT_MS = 30_000;
+
+  /** Downloads that wait for the answer to one storage question. Main thread only. */
+  private static final List<PinnedDownload> waiting = new ArrayList<>();
 
   private final Activity activity;
   private final Context context;
@@ -55,14 +60,21 @@ final class PinnedDownload {
       run();
       return;
     }
+    waiting.add(this);
+    if (waiting.size() > 1) return;
     ((PermissionAwareActivity) activity)
         .requestPermissions(
             new String[] {Manifest.permission.WRITE_EXTERNAL_STORAGE},
             PERMISSION_REQUEST,
             (code, permissions, results) -> {
               if (code != PERMISSION_REQUEST) return false;
-              if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) run();
-              else tell("Allow bb to use storage to download files");
+              List<PinnedDownload> asked = new ArrayList<>(waiting);
+              waiting.clear();
+              if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                for (PinnedDownload download : asked) download.run();
+              } else {
+                tell("Allow bb to use storage to download files");
+              }
               return true;
             });
   }
@@ -112,16 +124,18 @@ final class PinnedDownload {
     Uri file = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, pending);
     if (file == null) throw new IOException("Downloads are not available");
     boolean saved = false;
-    try (OutputStream output = resolver.openOutputStream(file)) {
-      if (output == null) throw new IOException("Downloads are not available");
-      copy(input, output);
-      saved = true;
+    try {
+      try (OutputStream output = resolver.openOutputStream(file)) {
+        if (output == null) throw new IOException("Downloads are not available");
+        copy(input, output);
+      }
+      ContentValues done = new ContentValues();
+      done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+      saved = resolver.update(file, done, null, null) == 1;
+      if (!saved) throw new IOException("Downloads did not take the file");
     } finally {
       if (!saved) resolver.delete(file, null, null);
     }
-    ContentValues done = new ContentValues();
-    done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-    resolver.update(file, done, null, null);
   }
 
   private void saveToPublicFolder(InputStream input) throws IOException {
@@ -138,8 +152,10 @@ final class PinnedDownload {
       file = new File(folder, name + " (" + copy + ")" + extension);
     }
     boolean saved = false;
-    try (OutputStream output = new FileOutputStream(file)) {
-      copy(input, output);
+    try {
+      try (OutputStream output = new FileOutputStream(file)) {
+        copy(input, output);
+      }
       saved = true;
     } finally {
       if (!saved) file.delete();

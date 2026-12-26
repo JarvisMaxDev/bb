@@ -4,11 +4,11 @@ import { setCookieHeader, type CookieStoreLike } from "../session/cookie-store";
 
 const androidCookieStore: CookieStoreLike = {
   async set(url, cookie) {
-    if (cookie.domain !== undefined) {
-      await CookieManager.set(url, cookie);
-    } else if (
-      !(await CookieManager.setFromResponse(url, setCookieHeader(cookie)))
-    ) {
+    const accepted =
+      cookie.domain === undefined
+        ? await CookieManager.setFromResponse(url, setCookieHeader(cookie))
+        : await CookieManager.set(url, cookie);
+    if (!accepted) {
       throw new Error("Android did not accept the sign-in cookie");
     }
     await CookieManager.flush();

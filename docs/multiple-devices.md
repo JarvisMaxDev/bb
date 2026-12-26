@@ -302,21 +302,24 @@ The app can also connect to the server directly, over Tailscale Serve or the
 [local network](#local-network):
 
 1. On the server computer open Settings → Devices → **Sign in another device**
-   and choose **bb phone app**, or run `bb access pair`.
+   and choose **bb phone app**, or run `bb access pair`. Both give the local
+   network address; for Tailscale open Settings at the Tailscale address, or run
+   `bb access pair --url https://<machine>.<tailnet>.ts.net`.
 2. In the app open Add server and scan the QR code. Opening the copied link on
    the phone fills in the same screen; nothing is sent until you confirm there.
 
 On the local network the QR code carries the server's key. The app connects
 encrypted, checks that key each time, and refuses any other server at that
 address. If you type the address and the code instead, the server first proves
-that it knows the code, and the app sends the code only after that. The app
-signs in unencrypted only to a bb that offers no encryption, and only after you
-agree. A server you added before encryption keeps using HTTP until you add it
+that it knows the code, and the app sends the code only after that. When
+the server answers only without encryption, because it is an old bb or because
+someone on the network blocks encryption, the app says so and asks before it
+goes on. It never does that when the QR code had a key. A server you added before encryption keeps using HTTP until you add it
 again with a new QR code.
 
 After the server moves to another computer or gets a new key, the app says that
-another server answered and does not connect. Scan a new QR code from the
-server; the app asks before it replaces the saved key.
+another server answered and does not connect. Choose **Pair again** on that
+screen and scan a new QR code from the server.
 
 On Android the app loads the web interface (about 3 MB) from the server at every
 start when the local network connection is encrypted, because Android's web view
