@@ -155,7 +155,7 @@ const control = http.createServer((request, reply) => {
 });
 
 async function waitForNetwork({ host, port }) {
-  const ask = `printf 'GET /health HTTP/1.0\\r\\nHost: ${host}:${port}\\r\\n\\r\\n' | nc -w 3 ${host} ${port} || ping -c 1 -W 2 ${host}`;
+  const ask = `(printf 'GET /health HTTP/1.0\\r\\nHost: ${host}:${port}\\r\\n\\r\\n'; sleep 2) | nc -w 3 ${host} ${port} || ping -c 1 -W 2 ${host}`;
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     const answer = await adb("shell", ask).catch(() => Buffer.alloc(0));
