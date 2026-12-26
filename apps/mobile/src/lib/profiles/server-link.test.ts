@@ -1,4 +1,7 @@
-import { formatPairingLink } from "@bb/config/server-key-pin";
+import {
+  formatAppPairingLink,
+  formatPairingLink,
+} from "@bb/config/server-key-pin";
 import { describe, expect, it } from "vitest";
 import { OTHER_KEY, PAIRED_KEY } from "../server-keys/fake-pinned-tls";
 import type { ServerProfile } from "./profile";
@@ -29,12 +32,18 @@ describe("server links", () => {
       code: "ABCDE-FGHJK",
       serverKey: PAIRED_KEY,
     };
-    const page = formatPairingLink({
+    const pairing = {
       origin: "http://192.168.1.20:38886",
       code: link.code,
       serverKey: PAIRED_KEY,
-    });
-    expect(parseServerLink(page)).toEqual({ ok: true, link });
+    };
+    for (const format of [formatPairingLink, formatAppPairingLink]) {
+      expect(parseServerLink(format(pairing))).toEqual({ ok: true, link });
+      expect(parseServerLink(format({ ...pairing, serverKey: null }))).toEqual({
+        ok: true,
+        link: { ...link, serverUrl: pairing.origin, serverKey: null },
+      });
+    }
     const app = new URL("bb://settings/servers/add");
     app.searchParams.set("serverUrl", "http://192.168.1.20:38886");
     app.searchParams.set("code", link.code);

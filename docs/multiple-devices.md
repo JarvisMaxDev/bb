@@ -74,10 +74,10 @@ The same port accepts two kinds of connection:
   keeps them in `<data dir>/server-key` (mode 0600), so they survive restarts
   and address changes. No certificate authority vouches for it. Instead a
   device remembers the key when it signs in and from then on talks only to a
-  server that holds it. The `bb` CLI, macOS and Linux machines and the desktop
-  app connect this way.
-- **Unencrypted HTTP.** Browsers, the mobile app, Windows machines, and
-  machines, desktop apps and CLIs that were added before encryption still use
+  server that holds it. The `bb` CLI, macOS and Linux machines, the desktop
+  app and the mobile app connect this way.
+- **Unencrypted HTTP.** Browsers, Windows machines, and phones, machines,
+  desktop apps and CLIs that were added before encryption still use
   `http://<LAN address>:38886`. They sign in, but anyone on the network can read
   that traffic. Add the route only on a network you trust, and never on public
   Wi-Fi.
@@ -94,9 +94,11 @@ itself.
 
 Turn off **Allow unencrypted HTTP** on the Local network row (or run
 `bb settings general localNetworkPlainHttpEnabled false`) to refuse unencrypted
-connections from the network. Open ones close at once. Phones and Windows
-machines can't use the route until they support encryption, and a macOS or Linux
-machine that was added before encryption has to be reconnected. A browser can
+connections from the network. Open ones close at once. Windows machines can't
+use the route until they support encryption, a phone needs a current bb app and
+has to [sign in again](#use-the-bb-mobile-app) if it was added before
+encryption, and a macOS or Linux machine that was added before encryption has to
+be reconnected. A browser can
 still open `https://<LAN address>:38886` after a certificate warning. The
 server computer itself is never affected. The switch keeps working after you
 remove the route, which matters when bb listens on `0.0.0.0`. A device that is itself on
@@ -108,7 +110,9 @@ restore it from a backup, or delete it to make a new key. Moving bb to another
 computer does not carry the key over: the move checklist lists the machines that
 use an encrypted local network connection, and each has to be reconnected
 afterwards. Until then such a machine stays disconnected and its log names both
-keys; it never accepts the new one by itself.
+keys; it never accepts the new one by itself. Phones that connect this way are
+not on that list: each one refuses the new server until you sign it in there
+again with a new QR code.
 
 Every route is optional and each keeps its own trust boundary: the local
 network trusts the network, the Tailscale route trusts the tailnet's ACLs, a
@@ -177,7 +181,9 @@ To sign a device in:
    on the server machine, or open Settings → Devices → **Sign in another
    device** on a signed-in device (QR code, the code, and a countdown). Codes
    last 10 minutes and work once.
-2. On the new device, open bb and enter the code, or scan the QR code.
+2. On the new device, open bb and enter the code, or scan the QR code. For the
+   bb mobile app, choose **bb phone app** above the QR code first, or use the
+   app link that `bb access pair` prints.
 3. Settings → Devices and `bb access list` show every signed-in device;
    **Revoke** or `bb access revoke <id>` signs one out at once and closes its
    open connections.
@@ -289,10 +295,32 @@ renews while the phone is in use. To cut a phone off, remove it from the
 getbb.app dashboard; its session stops working within about 20 seconds.
 Every phone
 takes one of the account's machine slots, so a machine-limit error means an
-unused device should be removed first. On a trusted network the app can also
-use a direct server URL (Tailscale Serve or `--server-bind-host 0.0.0.0`); it
-asks for a pairing code the first time, like a browser. What the phone cannot do is listed in
+unused device should be removed first. What the phone cannot do is listed in
 [platform-support.md](platform-support.md#mobile-app).
+
+The app can also connect to the server directly, over Tailscale Serve or the
+[local network](#local-network):
+
+1. On the server computer open Settings → Devices → **Sign in another device**
+   and choose **bb phone app**, or run `bb access pair`.
+2. In the app open Add server and scan the QR code. Opening the copied link on
+   the phone fills in the same screen; nothing is sent until you confirm there.
+
+On the local network the QR code carries the server's key. The app connects
+encrypted, checks that key each time, and refuses any other server at that
+address. If you type the address and the code instead, the server first proves
+that it knows the code, and the app sends the code only after that. The app
+signs in unencrypted only to a bb that offers no encryption, and only after you
+agree. A server you added before encryption keeps using HTTP until you add it
+again with a new QR code.
+
+After the server moves to another computer or gets a new key, the app says that
+another server answered and does not connect. Scan a new QR code from the
+server; the app asks before it replaces the saved key.
+
+On Android the app loads the web interface (about 3 MB) from the server at every
+start when the local network connection is encrypted, because Android's web view
+keeps no cache for a certificate that no authority vouches for.
 
 The dashboard folds devices that have not been used for 14 days under "Show N
 unused"; expanding the fold offers **Remove N unused**. A device paired by a current

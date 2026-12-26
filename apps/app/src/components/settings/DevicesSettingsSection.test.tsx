@@ -78,6 +78,32 @@ it("puts the server key in the QR code on the server computer", async () => {
   ).toBeTruthy();
 });
 
+async function appQrCode() {
+  fireEvent.click(screen.getByRole("radio", { name: "bb phone app" }));
+  await screen.findByAltText("QR code to sign the bb app in");
+  return state.qrCodes.at(-1);
+}
+
+it("makes a QR code and a link for the bb app", async () => {
+  const appLink =
+    "bb://settings/servers/add?serverUrl=https%3A%2F%2F192.168.1.5%3A38886&code=ABCDE-FGHJK&key=-_-_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  await pairFrom("http://localhost:38886");
+  expect(await appQrCode()).toBe(appLink);
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Copy link for the bb app" }),
+  );
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(appLink));
+});
+
+it("leaves the key out of the app's QR code on an unencrypted page", async () => {
+  await pairFrom("http://192.168.1.5:38886");
+  expect(await appQrCode()).toBe(
+    "bb://settings/servers/add?serverUrl=http%3A%2F%2F192.168.1.5%3A38886&code=ABCDE-FGHJK",
+  );
+});
+
 it("leaves the key out on a page that was loaded over unencrypted HTTP", async () => {
   expect(await pairFrom("http://192.168.1.5:38886")).toBe(
     "http://192.168.1.5:38886/pair#code=ABCDE-FGHJK",

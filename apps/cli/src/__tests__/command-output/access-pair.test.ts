@@ -10,12 +10,16 @@ import { registerAccessCommands } from "../../commands/access.js";
 const SERVER_KEY = "+/+/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 const LINK_KEY = "&key=-_-_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
-async function pair(args: {
+interface PairArgs {
   serverUrl: string;
   options?: string[];
   plainHttp?: boolean;
   encryptedUrls?: string[];
-}): Promise<string | null> {
+}
+
+async function pairJson(
+  args: PairArgs,
+): Promise<{ appLink: string | null; link: string | null }> {
   stubServerApi({
     "v1.access.pairings.$post": vi.fn(async () => ({
       code: "ABCDE-FGHJK",
@@ -39,8 +43,11 @@ async function pair(args: {
     (program) => registerAccessCommands(program, () => args.serverUrl),
   );
   const output = vi.mocked(console.log).mock.calls.at(-1)?.[0];
-  return JSON.parse(String(output)).link;
+  return JSON.parse(String(output));
 }
+
+const pair = async (args: PairArgs): Promise<string | null> =>
+  (await pairJson(args)).link;
 
 describe("bb access pair", () => {
   setupCommandOutputTestEnvironment();
@@ -54,6 +61,18 @@ describe("bb access pair", () => {
       `https://192.168.1.5:38886/pair#code=ABCDE-FGHJK${LINK_KEY}`,
     );
     expect(await pair({ serverUrl, encryptedUrls: [] })).toBeNull();
+  });
+
+  it("links the bb phone app to the same address, encrypted when it has the key", async () => {
+    const appLink = async (args: PairArgs) => (await pairJson(args)).appLink;
+    const serverUrl = "http://127.0.0.1:38886";
+    expect(await appLink({ serverUrl })).toBe(
+      `bb://settings/servers/add?serverUrl=https%3A%2F%2F192.168.1.5%3A38886&code=ABCDE-FGHJK${LINK_KEY}`,
+    );
+    expect(await appLink({ serverUrl: "http://192.168.1.5:38886" })).toBe(
+      "bb://settings/servers/add?serverUrl=http%3A%2F%2F192.168.1.5%3A38886&code=ABCDE-FGHJK",
+    );
+    expect(await appLink({ serverUrl, encryptedUrls: [] })).toBeNull();
   });
 
   it("prints no link for a server that is too old to report one", async () => {

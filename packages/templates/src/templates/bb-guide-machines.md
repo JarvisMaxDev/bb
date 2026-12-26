@@ -314,10 +314,10 @@ lists each route with its status and address, and offers the others from
   restart. It opens only while sign-in is required
   (`bb access require-sign-in on`); until then its status says so. Devices on
   the network still sign in. The port also accepts TLS with this server's own
-  key (`<data dir>/server-key`); current `bb` CLIs, bb Desktop and macOS and
-  Linux machines use it, while browsers, phones, Windows machines and anything
-  added before encryption send plain HTTP that the network can read, so add it
-  only for a trusted network. A machine that connects this way is shown as
+  key (`<data dir>/server-key`); current `bb` CLIs, bb Desktop, the bb phone
+  app and macOS and Linux machines use it, while browsers, Windows machines and
+  anything added before encryption send plain HTTP that the network can read,
+  so add it only for a trusted network. A machine that connects this way is shown as
   "not encrypted" in `bb machine list`; `bb machine reconnect <host-id>` prints
   a command that encrypts it (macOS and Linux). A machine never takes a server
   key from an unencrypted connection.
@@ -411,8 +411,14 @@ directory. Without a credential the API then answers 401 `unauthenticated`.
   10-minute code (`XXXXX-XXXXX`); Settings → Devices shows the same code as a
   QR code. It prints a sign-in link, `<origin>/pair#code=<code>`, for the local
   network address or for `--url`; a local network link also carries
-  `&key=<server key>`. `--open` opens the link for `BB_SERVER_URL` in this
-  computer's browser, which signs it in.
+  `&key=<server key>`. For the bb phone app it prints a second link
+  (`bb://settings/servers/add?...`, `appLink` in `--json`), which Settings →
+  Devices shows as a QR code under **bb phone app**: scan it under Add server
+  in the app or open it on the phone. A phone that was added before encryption,
+  or whose server moved to another computer, needs a new code. On Android the
+  app loads the interface from the server at every start on an encrypted local
+  network connection. `--open` opens the sign-in link for `BB_SERVER_URL` in
+  this computer's browser, which signs it in.
 - `bb access login "<link>"` or `bb access login --code <code>` (with
   `BB_SERVER_URL`), plus `[--label <name>] [--allow-http]`, signs this CLI in
   to another computer's bb with a P-256 key it creates. On the local network

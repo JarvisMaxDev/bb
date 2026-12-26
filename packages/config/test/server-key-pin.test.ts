@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatAppPairingLink,
   formatPairingLink,
   pairingLinkTarget,
   parsePairingLink,
@@ -49,6 +50,16 @@ describe("pairing links", () => {
         serverKey: KEY,
       },
     });
+  });
+
+  it("makes a link for the bb app that starts encrypted when it has the key", () => {
+    const pairing = { origin: "http://192.168.1.5:38886", code: "ABCDE-12345" };
+    expect(formatAppPairingLink({ ...pairing, serverKey: KEY })).toBe(
+      "bb://settings/servers/add?serverUrl=https%3A%2F%2F192.168.1.5%3A38886&code=ABCDE-12345&key=-_-_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    );
+    expect(formatAppPairingLink({ ...pairing, serverKey: null })).toBe(
+      "bb://settings/servers/add?serverUrl=http%3A%2F%2F192.168.1.5%3A38886&code=ABCDE-12345",
+    );
   });
 
   it("reads a link without a key", () => {

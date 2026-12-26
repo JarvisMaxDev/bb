@@ -4,6 +4,7 @@ import type {
   SetRequireSignInResponse,
 } from "@bb/sdk/browser";
 import {
+  formatAppPairingLink,
   formatPairingLink,
   pairingLinkTarget,
   type PairingLinkTarget,
@@ -13,6 +14,7 @@ import { Button } from "@bb/shared-ui/button";
 import { Icon } from "@bb/shared-ui/icon";
 import { Pill } from "@bb/shared-ui/pill";
 import { Switch } from "@bb/shared-ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "@bb/shared-ui/toggle-group";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -144,6 +146,28 @@ function usePairingLinkTargets(): PairingLinkTargets {
   };
 }
 
+type PairingClient = "browser" | "app";
+
+function isPairingClient(value: string): value is PairingClient {
+  return value === "browser" || value === "app";
+}
+
+function pairingInstruction(args: {
+  client: PairingClient;
+  expired: boolean;
+  hasLink: boolean;
+}): string {
+  if (args.expired) {
+    return "Get a new code, then scan it or enter it on the other device.";
+  }
+  if (!args.hasLink) {
+    return "Enter this code on the other device's sign-in screen.";
+  }
+  return args.client === "app"
+    ? "Scan this under Add server in the bb app, or open the link below on the phone."
+    : "Scan this on the other device, or enter the code on its sign-in screen.";
+}
+
 function PairingPanel({
   pairing,
   minting,
@@ -156,11 +180,12 @@ function PairingPanel({
   const now = useNow(1000);
   const remainingMs = pairing.expiresAt - now;
   const expired = remainingMs <= 0;
+  const [client, setClient] = useState<PairingClient>("browser");
   const { encrypted, primary: target } = usePairingLinkTargets();
+  const formatLink =
+    client === "app" ? formatAppPairingLink : formatPairingLink;
   const link =
-    target === null
-      ? null
-      : formatPairingLink({ ...target, code: pairing.code });
+    target === null ? null : formatLink({ ...target, code: pairing.code });
   return (
     <div className="@container/device-pairing min-w-0">
       <div className="flex flex-col gap-3 rounded-md border border-border bg-surface-recessed/50 px-3 py-3 @min-[32rem]/device-pairing:flex-row @min-[32rem]/device-pairing:items-start">
@@ -171,16 +196,35 @@ function PairingPanel({
               expired && "opacity-40 saturate-0",
             )}
           >
-            <QrCodeImage value={link} alt="QR code to sign another device in" />
+            <QrCodeImage
+              value={link}
+              alt={
+                client === "app"
+                  ? "QR code to sign the bb app in"
+                  : "QR code to sign another device in"
+              }
+            />
           </div>
         )}
         <div className="min-w-0 flex-1 space-y-2">
+          {link !== null && (
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              aria-label="Where to sign in"
+              className="w-fit"
+              value={client}
+              onValueChange={(value) => {
+                if (isPairingClient(value)) setClient(value);
+              }}
+            >
+              <ToggleGroupItem value="browser">Browser</ToggleGroupItem>
+              <ToggleGroupItem value="app">bb phone app</ToggleGroupItem>
+            </ToggleGroup>
+          )}
           <p className="text-sm">
-            {expired
-              ? "Get a new code, then scan it or enter it on the other device."
-              : link === null
-                ? "Enter this code on the other device's sign-in screen."
-                : "Scan this on the other device, or enter the code on its sign-in screen."}
+            {pairingInstruction({ client, expired, hasLink: link !== null })}
           </p>
           <div className="flex w-full items-center gap-1 rounded-lg border border-border bg-surface-recessed py-1 pl-3.5 pr-1 @min-[32rem]/device-pairing:max-w-xs">
             <span
@@ -219,7 +263,17 @@ function PairingPanel({
               </span>
             )}
           </div>
-          {!expired && encrypted !== null && (
+          {!expired && client === "app" && link !== null && (
+            <div className="flex items-center gap-1 text-xs text-subtle-foreground">
+              <span>Link for the bb app</span>
+              <CopyButton
+                text={link}
+                label="Copy link for the bb app"
+                className="shrink-0"
+              />
+            </div>
+          )}
+          {!expired && client === "browser" && encrypted !== null && (
             <div className="flex items-center gap-1 text-xs text-subtle-foreground">
               <span>
                 {encrypted === target

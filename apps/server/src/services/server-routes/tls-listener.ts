@@ -12,7 +12,7 @@ const MAX_PENDING_CONNECTIONS = 128;
 const REFUSAL_LINGER_MS = 1_000;
 
 const PLAIN_HTTP_REFUSAL_BODY =
-  "This bb accepts only encrypted connections on this network. Use a current bb CLI with the sign-in link from Settings > Devices, or open the https:// address in a browser. A machine that was added over HTTP has to be reconnected: open Settings > Machines on the server computer, choose the machine and then Reconnect. The bb phone apps and Windows machines still need unencrypted HTTP, which you can turn back on in Settings > Machines.\n";
+  "This bb accepts only encrypted connections on this network. Use a current bb CLI with the sign-in link from Settings > Devices, or open the https:// address in a browser. In the bb phone app, sign in again with a new code from Settings > Devices; if the app doesn't support encryption, update it. A machine that was added over HTTP has to be reconnected: open Settings > Machines on the server computer, choose the machine and then Reconnect. Windows machines still need unencrypted HTTP, which you can turn back on in Settings > Machines.\n";
 const PLAIN_HTTP_REFUSAL = [
   "HTTP/1.1 403 Forbidden",
   "Content-Type: text/plain; charset=utf-8",

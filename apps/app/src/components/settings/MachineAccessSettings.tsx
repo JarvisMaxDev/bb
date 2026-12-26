@@ -69,9 +69,9 @@ export interface MachineAccessState {
 }
 
 const LOCAL_NETWORK_TRUST_WARNING =
-  "Not encrypted for browsers, phones and Windows machines: anyone on this network can read that traffic. Only add it on a network you trust. macOS and Linux machines connect encrypted when you add or reconnect them.";
+  "Not encrypted for browsers, older phone apps and Windows machines: anyone on this network can read that traffic. Only add it on a network you trust. macOS and Linux machines connect encrypted when you add or reconnect them, and so does the current bb phone app.";
 const LOCAL_NETWORK_ENCRYPTED_ONLY_NOTE =
-  "Only encrypted connections are accepted. Phones and Windows machines can't use this route yet, and browsers show a certificate warning. A macOS or Linux machine that was added before encryption has to be reconnected.";
+  "Only encrypted connections are accepted. Windows machines can't use this route yet, phones need a bb app that supports encryption, and browsers show a certificate warning. A phone, macOS or Linux machine that was added before encryption has to be connected again.";
 
 function machineAccessRoutes(
   access: ServerAccessStatus | undefined,
