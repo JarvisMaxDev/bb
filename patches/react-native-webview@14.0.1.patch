@@ -106,10 +106,10 @@ index 80c6803..8ea1066 100644
              mWebChromeClient.onHideCustomView();
          }
 diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
-index 209b855..6810560 100644
+index 209b855..7c9cbc2 100644
 --- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
 +++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
-@@ -80,9 +80,16 @@ public class RNCWebViewClient extends WebViewClient {
+@@ -80,9 +80,19 @@ public class RNCWebViewClient extends WebViewClient {
        mLastLoadFailed = false;
  
        RNCWebView reactWebView = (RNCWebView) webView;
@@ -120,13 +120,16 @@ index 209b855..6810560 100644
 +    @Override
 +    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
 +        WebResourceResponse image = ((RNCWebView) view).imagePaste.intercept(request);
-+        return image == null ? super.shouldInterceptRequest(view, request) : image;
++        if (image != null) return image;
++        RNCWebViewServerTrust serverTrust = RNCWebViewServerTrust.shared;
++        WebResourceResponse file = serverTrust == null ? null : serverTrust.answer(request);
++        return file == null ? super.shouldInterceptRequest(view, request) : file;
 +    }
 +
      @Override
      public boolean shouldOverrideUrlLoading(WebView view, String url) {
          final RNCWebView rncWebView = (RNCWebView) view;
-@@ -149,6 +156,12 @@ public class RNCWebViewClient extends WebViewClient {
+@@ -149,6 +159,12 @@ public class RNCWebViewClient extends WebViewClient {
  
      @Override
      public void onReceivedSslError(final WebView webView, final SslErrorHandler handler, final SslError error) {
@@ -139,7 +142,7 @@ index 209b855..6810560 100644
          // onReceivedSslError is called for most requests, per Android docs: https://developer.android.com/reference/android/webkit/WebViewClient#onReceivedSslError(android.webkit.WebView,%2520android.webkit.SslErrorHandler,%2520android.net.http.SslError)
          // WebView.getUrl() will return the top-level window URL.
          // If a top-level navigation triggers this error handler, the top-level URL will be the failing URL (not the URL of the currently-rendered page).
-@@ -192,7 +205,7 @@ public class RNCWebViewClient extends WebViewClient {
+@@ -192,7 +208,7 @@ public class RNCWebViewClient extends WebViewClient {
  
          description = descriptionPrefix + description;
  
@@ -697,14 +700,16 @@ index f83033b..43477fe 100644
  
 diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewServerTrust.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewServerTrust.java
 new file mode 100644
-index 0000000..fc8e1de
+index 0000000..b499cbe
 --- /dev/null
 +++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewServerTrust.java
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,31 @@
 +package com.reactnativecommunity.webview;
 +
 +import android.app.Activity;
 +import android.net.http.SslError;
++import android.webkit.WebResourceRequest;
++import android.webkit.WebResourceResponse;
 +import android.webkit.WebView;
 +
 +import androidx.annotation.Nullable;
@@ -721,6 +726,9 @@ index 0000000..fc8e1de
 +    public abstract void opened(WebView webView);
 +
 +    public abstract boolean accepts(SslError error);
++
++    /** Returns null when the WebView has to send the request itself. */
++    public abstract @Nullable WebResourceResponse answer(WebResourceRequest request);
 +
 +    public abstract void prepare(HttpURLConnection connection);
 +

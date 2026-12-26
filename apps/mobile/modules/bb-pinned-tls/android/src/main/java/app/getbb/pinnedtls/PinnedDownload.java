@@ -13,20 +13,27 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.text.TextUtils;
 import android.util.Log;
 import android.webkit.CookieManager;
 import android.webkit.MimeTypeMap;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.widget.Toast;
 import com.facebook.react.modules.core.PermissionAwareActivity;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Saves a file of a paired server to Downloads. Android's DownloadManager runs in another process
@@ -51,6 +58,71 @@ final class PinnedDownload {
     this.url = url;
     this.userAgent = userAgent;
     this.fileName = fileName;
+  }
+
+  /** Returns null when the WebView has to ask the server itself, as it does for a redirect. */
+  static WebResourceResponse answer(WebResourceRequest request) {
+    HttpURLConnection http = null;
+    try {
+      String url = request.getUrl().toString();
+      http = open(url, CookieManager.getInstance().getCookie(url));
+      for (Map.Entry<String, String> header : request.getRequestHeaders().entrySet()) {
+        http.setRequestProperty(header.getKey(), header.getValue());
+      }
+      http.setRequestProperty("Accept-Encoding", "identity");
+      int status = http.getResponseCode();
+      if (status >= 300 && status < 400) {
+        http.disconnect();
+        return null;
+      }
+      String reason = http.getResponseMessage();
+      String type = http.getContentType();
+      return new WebResourceResponse(
+          type == null ? null : type.split(";")[0].trim(),
+          null,
+          status,
+          reason == null || reason.isEmpty() ? "Unknown" : reason,
+          headers(http),
+          body(http, status));
+    } catch (IOException | RuntimeException error) {
+      Log.w("BBDownload", "Could not ask for the file", error);
+      if (http != null) http.disconnect();
+      return null;
+    }
+  }
+
+  private static Map<String, String> headers(HttpURLConnection http) {
+    Map<String, String> headers = new HashMap<>();
+    for (Map.Entry<String, List<String>> header : http.getHeaderFields().entrySet()) {
+      // The status line has no name.
+      if (header.getKey() != null) {
+        headers.put(header.getKey(), TextUtils.join(", ", header.getValue()));
+      }
+    }
+    return headers;
+  }
+
+  private static InputStream body(HttpURLConnection http, int status) throws IOException {
+    InputStream body = status < 400 ? http.getInputStream() : http.getErrorStream();
+    return new FilterInputStream(body == null ? new ByteArrayInputStream(new byte[0]) : body) {
+      @Override
+      public void close() throws IOException {
+        try {
+          super.close();
+        } finally {
+          http.disconnect();
+        }
+      }
+    };
+  }
+
+  private static HttpURLConnection open(String url, String cookie) throws IOException {
+    HttpURLConnection http = PinnedTls.shared.open(new URL(url));
+    http.setInstanceFollowRedirects(false);
+    http.setConnectTimeout(TIMEOUT_MS);
+    http.setReadTimeout(TIMEOUT_MS);
+    if (cookie != null) http.setRequestProperty("Cookie", cookie);
+    return http;
   }
 
   void start() {
@@ -97,13 +169,9 @@ final class PinnedDownload {
   }
 
   private void save(String cookie) throws IOException {
-    HttpURLConnection http = PinnedTls.shared.open(new URL(url));
+    HttpURLConnection http = open(url, cookie);
     try {
-      http.setInstanceFollowRedirects(false);
-      http.setConnectTimeout(TIMEOUT_MS);
-      http.setReadTimeout(TIMEOUT_MS);
       http.setRequestProperty("User-Agent", userAgent);
-      if (cookie != null) http.setRequestProperty("Cookie", cookie);
       if (http.getResponseCode() != 200) {
         throw new IOException("The server answered " + http.getResponseCode());
       }

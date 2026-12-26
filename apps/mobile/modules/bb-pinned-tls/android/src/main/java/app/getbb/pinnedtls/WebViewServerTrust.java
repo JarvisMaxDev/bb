@@ -8,6 +8,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import com.reactnativecommunity.webview.RNCWebViewServerTrust;
 import java.io.ByteArrayInputStream;
@@ -49,10 +51,22 @@ final class WebViewServerTrust extends RNCWebViewServerTrust {
   @Override
   public boolean accepts(SslError error) {
     Uri url = Uri.parse(error.getUrl());
-    int port = url.getPort() == -1 ? 443 : url.getPort();
-    return url.getHost() != null
-        && table.hasKey(url.getHost(), port)
-        && table.accepts(certificate(error.getCertificate()), url.getHost(), port);
+    return hasKey(url)
+        && table.accepts(certificate(error.getCertificate()), url.getHost(), port(url));
+  }
+
+  /**
+   * Chromium asks for the file behind a download link on its own, not for the page. When that takes
+   * a new connection it refuses bb's certificate without asking accepts(), and nothing happens. Of
+   * all requests only these come without an Accept header. The answer starts the usual download.
+   */
+  @Override
+  public WebResourceResponse answer(WebResourceRequest request) {
+    if (!"GET".equals(request.getMethod()) || !isPairedServer(request.getUrl())) return null;
+    for (String header : request.getRequestHeaders().keySet()) {
+      if ("Accept".equalsIgnoreCase(header)) return null;
+    }
+    return PinnedDownload.answer(request);
   }
 
   @Override
@@ -63,14 +77,21 @@ final class WebViewServerTrust extends RNCWebViewServerTrust {
   @Override
   public boolean download(
       Activity activity, String url, String userAgent, String fileName) {
-    Uri address = Uri.parse(url);
-    int port = address.getPort() == -1 ? 443 : address.getPort();
-    if (activity == null
-        || !"https".equals(address.getScheme())
-        || address.getHost() == null
-        || !table.hasKey(address.getHost(), port)) return false;
+    if (activity == null || !isPairedServer(Uri.parse(url))) return false;
     new PinnedDownload(activity, url, userAgent, fileName).start();
     return true;
+  }
+
+  private boolean isPairedServer(Uri url) {
+    return "https".equals(url.getScheme()) && hasKey(url);
+  }
+
+  private boolean hasKey(Uri url) {
+    return url.getHost() != null && table.hasKey(url.getHost(), port(url));
+  }
+
+  private static int port(Uri url) {
+    return url.getPort() == -1 ? 443 : url.getPort();
   }
 
   private static X509Certificate certificate(SslCertificate certificate) {
