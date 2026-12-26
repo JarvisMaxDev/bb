@@ -70,6 +70,17 @@ export function deviceBrowserCookieSpec(
   };
 }
 
+export function setCookieHeader(cookie: SessionCookieSpec): string {
+  return [
+    `${cookie.name}=${cookie.value}`,
+    ...(cookie.domain === undefined ? [] : [`Domain=${cookie.domain}`]),
+    `Path=${cookie.path}`,
+    `Expires=${new Date(cookie.expires).toUTCString()}`,
+    ...(cookie.secure ? ["Secure"] : []),
+    ...(cookie.httpOnly ? ["HttpOnly"] : []),
+  ].join("; ");
+}
+
 async function installCookieSpec(
   cookieStore: CookieStoreLike,
   serverUrl: string,

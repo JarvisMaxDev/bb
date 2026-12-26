@@ -1,6 +1,9 @@
 {
-  "platforms": ["apple"],
+  "platforms": ["apple", "android"],
   "apple": {
     "modules": ["BBPinnedTlsModule"]
+  },
+  "android": {
+    "modules": ["app.getbb.pinnedtls.BBPinnedTlsModule"]
   }
 }

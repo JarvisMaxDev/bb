@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c6803..856c03f 100644
+index 80c6803..8ea1066 100644
 --- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 @@ -9,6 +9,9 @@ import android.view.Menu;
@@ -30,7 +30,16 @@ index 80c6803..856c03f 100644
      protected @Nullable
      String injectedJS;
      protected @Nullable
-@@ -122,6 +129,11 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -89,6 +96,8 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+         super(reactContext);
+         mMessagingJSModule = ((ThemedReactContext) this.getContext()).getReactApplicationContext().getJSModule(RNCWebViewMessagingModule.class);
+         progressChangedFilter = new ProgressChangedFilter();
++        RNCWebViewServerTrust serverTrust = RNCWebViewServerTrust.shared;
++        if (serverTrust != null) serverTrust.opened(this);
+     }
+ 
+     public void setBasicAuthCredential(RNCBasicAuthCredential credential) {
+@@ -122,6 +131,11 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          cleanupCallbacksAndDestroy();
      }
  
@@ -42,7 +51,7 @@ index 80c6803..856c03f 100644
      @Override
      public boolean onTouchEvent(MotionEvent event) {
          if (this.nestedScrollEnabled) {
-@@ -130,6 +142,36 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -130,6 +144,36 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          return super.onTouchEvent(event);
      }
  
@@ -79,7 +88,7 @@ index 80c6803..856c03f 100644
      @Override
      protected void onSizeChanged(int w, int h, int ow, int oh) {
          super.onSizeChanged(w, h, ow, oh);
-@@ -325,6 +367,7 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -325,6 +369,7 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      }
  
      public void onMessage(String message, String sourceUrl) {
@@ -87,7 +96,7 @@ index 80c6803..856c03f 100644
          ThemedReactContext reactContext = getThemedReactContext();
          RNCWebView mWebView = this;
  
-@@ -416,6 +459,8 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -416,6 +461,8 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
  
      @Override
      public void destroy() {
@@ -97,7 +106,7 @@ index 80c6803..856c03f 100644
              mWebChromeClient.onHideCustomView();
          }
 diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
-index 209b855..5c7ac59 100644
+index 209b855..eccb975 100644
 --- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
 +++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
 @@ -80,9 +80,16 @@ public class RNCWebViewClient extends WebViewClient {
@@ -117,12 +126,25 @@ index 209b855..5c7ac59 100644
      @Override
      public boolean shouldOverrideUrlLoading(WebView view, String url) {
          final RNCWebView rncWebView = (RNCWebView) view;
+@@ -149,6 +156,12 @@ public class RNCWebViewClient extends WebViewClient {
+ 
+     @Override
+     public void onReceivedSslError(final WebView webView, final SslErrorHandler handler, final SslError error) {
++        RNCWebViewServerTrust serverTrust = RNCWebViewServerTrust.shared;
++        if (serverTrust != null && serverTrust.accepts(error)) {
++            handler.proceed();
++            return;
++        }
++
+         // onReceivedSslError is called for most requests, per Android docs: https://developer.android.com/reference/android/webkit/WebViewClient#onReceivedSslError(android.webkit.WebView,%2520android.webkit.SslErrorHandler,%2520android.net.http.SslError)
+         // WebView.getUrl() will return the top-level window URL.
+         // If a top-level navigation triggers this error handler, the top-level URL will be the failing URL (not the URL of the currently-rendered page).
 diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClipboard.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClipboard.java
 new file mode 100644
-index 0000000..ef1e4d8
+index 0000000..530a8ff
 --- /dev/null
 +++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClipboard.java
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,217 @@
 +package com.reactnativecommunity.webview;
 +
 +import android.content.ClipData;
@@ -235,6 +257,8 @@ index 0000000..ef1e4d8
 +        HttpURLConnection http = null;
 +        try {
 +            http = (HttpURLConnection) new URL(url).openConnection();
++            RNCWebViewServerTrust serverTrust = RNCWebViewServerTrust.shared;
++            if (serverTrust != null) serverTrust.prepare(http);
 +            connection.set(http);
 +            http.setInstanceFollowRedirects(false);
 +            http.setConnectTimeout(10000);
@@ -647,6 +671,52 @@ index 0000000..19400bf
 +            });
 +        }
 +    }
++}
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+index f83033b..43477fe 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -103,6 +103,9 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+ 
+             // Sanitize filename by replacing invalid characters with "_"
+             fileName = fileName.replace(invalidCharRegex, "_")
++            if (RNCWebViewServerTrust.shared?.download(webView.themedReactContext.currentActivity, url, userAgent, fileName) == true) {
++                return@DownloadListener
++            }
+ 
+             val downloadMessage = "Downloading $fileName"
+ 
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewServerTrust.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewServerTrust.java
+new file mode 100644
+index 0000000..fc8e1de
+--- /dev/null
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewServerTrust.java
+@@ -0,0 +1,26 @@
++package com.reactnativecommunity.webview;
++
++import android.app.Activity;
++import android.net.http.SslError;
++import android.webkit.WebView;
++
++import androidx.annotation.Nullable;
++
++import java.net.HttpURLConnection;
++
++/**
++ * The app answers here for the servers it knows by their key (modules/bb-pinned-tls). Without an
++ * answer everything stays as Android does it: a certificate it refuses stays refused.
++ */
++public abstract class RNCWebViewServerTrust {
++    public static volatile @Nullable RNCWebViewServerTrust shared;
++
++    public abstract void opened(WebView webView);
++
++    public abstract boolean accepts(SslError error);
++
++    public abstract void prepare(HttpURLConnection connection);
++
++    /** Returns false when Android's DownloadManager can download the file. */
++    public abstract boolean download(@Nullable Activity activity, String url, String userAgent, String fileName);
 +}
 diff --git a/android/src/main/res/xml/file_provider_paths.xml b/android/src/main/res/xml/file_provider_paths.xml
 index aba5f56..7ee0a5e 100644

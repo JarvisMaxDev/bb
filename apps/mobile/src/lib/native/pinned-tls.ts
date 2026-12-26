@@ -1,5 +1,5 @@
 import type { ServerAddress } from "@bb/config/server-key-pin";
-import { requireOptionalNativeModule, type NativeModule } from "expo";
+import { requireNativeModule, type NativeModule } from "expo";
 import {
   createPairingTls,
   createServerKeyGuard,
@@ -30,14 +30,7 @@ declare class BBPinnedTlsModule extends NativeModule<{
   matchesPairingCodeMac: PinnedTls["matchesPairingCodeMac"];
 }
 
-const native = requireOptionalNativeModule<BBPinnedTlsModule>("BBPinnedTls");
-
-function requireNative(): BBPinnedTlsModule {
-  if (native === null) {
-    throw new Error("This app cannot open encrypted local connections yet");
-  }
-  return native;
-}
+const native = requireNativeModule<BBPinnedTlsModule>("BBPinnedTls");
 
 const toNative = ({ hostname, port }: ServerAddress): NativeAddress => ({
   host: hostname,
@@ -46,28 +39,25 @@ const toNative = ({ hostname, port }: ServerAddress): NativeAddress => ({
 
 const pinnedTls: PinnedTls = {
   setServerKeys(servers) {
-    native?.setServerKeys(
+    native.setServerKeys(
       servers.map((server) => ({
         ...toNative(server),
         serverKey: server.serverKey,
       })),
     );
   },
-  takeRefusal: ({ hostname, port }) =>
-    native?.takeRefusal(hostname, port) ?? false,
+  takeRefusal: ({ hostname, port }) => native.takeRefusal(hostname, port),
   onRefused(listener) {
-    const subscription = native?.addListener(
+    const subscription = native.addListener(
       "serverKeyRefused",
       ({ host, port }) => listener({ hostname: host, port }),
     );
-    return () => subscription?.remove();
+    return () => subscription.remove();
   },
   readServerIdentity: async ({ hostname, port }) =>
-    requireNative().readServerIdentity(hostname, port, HANDSHAKE_TIMEOUT_MS),
-  sendPinnedRequest: async (request) =>
-    requireNative().sendPinnedRequest(request),
-  matchesPairingCodeMac: async (check) =>
-    requireNative().matchesPairingCodeMac(check),
+    native.readServerIdentity(hostname, port, HANDSHAKE_TIMEOUT_MS),
+  sendPinnedRequest: async (request) => native.sendPinnedRequest(request),
+  matchesPairingCodeMac: async (check) => native.matchesPairingCodeMac(check),
 };
 
 export const nativePairingTls = createPairingTls(pinnedTls);
