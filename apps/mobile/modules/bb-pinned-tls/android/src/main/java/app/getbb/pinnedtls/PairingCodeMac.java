@@ -3,7 +3,6 @@ package app.getbb.pinnedtls;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
-import java.util.Arrays;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -11,8 +10,11 @@ import javax.crypto.spec.SecretKeySpec;
 public final class PairingCodeMac {
   private static final int MAX_COST = 1 << 20;
   private static final int MAX_BLOCK_SIZE = 32;
-  // 64 MiB; bb uses 32 MiB.
+  // The most this accepts is scrypt with 64 MiB; bb always uses 32.
   private static final int MAX_BLOCKS = 1 << 19;
+  // Only every fourth block is kept and the others are made again: 8 MiB instead of 32 for about
+  // twice the work. An old phone may give the whole app only 48 MiB.
+  private static final int KEPT = 4;
 
   public static boolean matches(
       String code, byte[] salt, String message, byte[] mac, int cost, int blockSize)
@@ -42,21 +44,25 @@ public final class PairingCodeMac {
     int words = 32 * r;
     int[] x = toWords(pbkdf2(password, salt, 128 * r));
     int[] y = new int[words];
-    int[] v = new int[words * n];
+    int[] block = new int[words];
+    int[] t = new int[16];
+    int[] v = new int[words * ((n + KEPT - 1) / KEPT)];
     for (int i = 0; i < n; i++) {
-      System.arraycopy(x, 0, v, i * words, words);
-      mix(x, y, r);
+      if (i % KEPT == 0) System.arraycopy(x, 0, v, i / KEPT * words, words);
+      mix(x, y, t, r);
     }
     for (int i = 0; i < n; i++) {
-      int offset = (x[words - 16] & (n - 1)) * words;
-      for (int k = 0; k < words; k++) x[k] ^= v[offset + k];
-      mix(x, y, r);
+      int wanted = x[words - 16] & (n - 1);
+      System.arraycopy(v, wanted / KEPT * words, block, 0, words);
+      for (int k = wanted % KEPT; k > 0; k--) mix(block, y, t, r);
+      for (int k = 0; k < words; k++) x[k] ^= block[k];
+      mix(x, y, t, r);
     }
     return pbkdf2(password, toBytes(x), length);
   }
 
-  private static void mix(int[] x, int[] y, int r) {
-    int[] t = Arrays.copyOfRange(x, x.length - 16, x.length);
+  private static void mix(int[] x, int[] y, int[] t, int r) {
+    System.arraycopy(x, x.length - 16, t, 0, 16);
     for (int i = 0; i < 2 * r; i++) {
       for (int k = 0; k < 16; k++) t[k] ^= x[i * 16 + k];
       salsa8(t);

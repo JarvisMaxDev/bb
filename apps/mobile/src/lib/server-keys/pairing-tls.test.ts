@@ -124,6 +124,29 @@ describe("pairing over a server key", () => {
     ).rejects.toThrow("Wait a minute");
   });
 
+  it.each([
+    [
+      "Call to function 'BBPinnedTls.sendPinnedRequest' has been rejected.\n→ Caused by: java.net.SocketException: Connection reset",
+      "Connection reset",
+    ],
+    [
+      "Call to function 'BBPinnedTls.sendPinnedRequest' has been rejected.\n→ Caused by: Unexpected line: → Caused by: x",
+      "Unexpected line: → Caused by: x",
+    ],
+    ["The request timed out.", "The request timed out."],
+  ])("shows the cause of a native error: %j", async (thrown, shown) => {
+    const fail = async (): Promise<never> => {
+      throw new Error(thrown);
+    };
+    const pairing = createPairingTls(createFakePinnedTls(fail, fail));
+    for (const call of [
+      pairing.fetchWithKey(PAIRED_KEY)(`${SERVER_URL}/health`),
+      pairing.readServerIdentity(SERVER_URL),
+    ]) {
+      await expect(call).rejects.toMatchObject({ message: shown });
+    }
+  });
+
   it("stops waiting when the caller gives up", async () => {
     const pairing = createPairingTls(
       createFakePinnedTls(() => new Promise(() => {})),

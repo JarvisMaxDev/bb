@@ -120,6 +120,7 @@ describe("pairing vectors shared by the server and the phones", () => {
           Buffer.from(text).toString("base64");
         expect(
           execFileSync(jdkTool("java"), [
+            "-Xmx24m",
             "-cp",
             dir,
             "Main",
