@@ -118,7 +118,11 @@ export async function checkDirectServer(
         ),
       };
     }
-    if (asIs !== null) return asIs;
+    if (asIs !== null) {
+      return asIs.kind === "failed"
+        ? { ...asIs, message: withLocalNetworkHelp(asIs.message, origin) }
+        : asIs;
+    }
     const plain = await probeServer(serverUrl, (url, init) =>
       fetchImpl(url, { ...init, credentials: "omit" }),
     );

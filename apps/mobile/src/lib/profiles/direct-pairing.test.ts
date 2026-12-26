@@ -172,10 +172,14 @@ describe("choosing how to reach a direct server", () => {
 
   it("explains the local network permission only for local addresses", async () => {
     const help = /local network, allow it and try again/u;
-    expect(await check({ tls: blockedTls, fetchImpl: offline })).toMatchObject({
-      kind: "failed",
-      message: expect.stringMatching(help),
-    });
+    for (const serverUrl of [FAKE_SERVER_URL, ENCRYPTED_URL]) {
+      expect(
+        await check({ serverUrl, tls: blockedTls, fetchImpl: offline }),
+      ).toMatchObject({
+        kind: "failed",
+        message: expect.stringMatching(help),
+      });
+    }
     expect(
       await check({ serverUrl: "https://bb.example.com", fetchImpl: offline }),
     ).toMatchObject({

@@ -169,6 +169,44 @@ describe("connecting to a server", () => {
     expect(saves).toEqual([]);
   });
 
+  it("asks again when the saved server changed while the question was open", async () => {
+    const profiles = [saved];
+    const questions: string[] = [];
+    const saves: ServerSave[] = [];
+    const connect = createServerConnect({
+      listProfiles: () => profiles,
+      repairProfileId: null,
+      check: async () => needsCode,
+      checkPlainHttp: async () => needsCode,
+      pair: async () => ready({ serverKey: PAIRED_KEY, device: phone }),
+      confirmChange: async ({ serverUrl }) => {
+        questions.push(serverUrl);
+        profiles[0] = { ...saved, serverUrl: OTHER };
+        return true;
+      },
+      save: async (save) => {
+        saves.push(save);
+      },
+    });
+    await connect.connect(
+      { serverUrl: HOME, serverKey: PAIRED_KEY },
+      { code: CODE, source: "link" },
+    );
+    expect(questions).toEqual([HOME, OTHER]);
+    expect(saves[0]?.profile?.serverUrl).toBe(OTHER);
+  });
+
+  it("asks for the code of a link that has only a key", async () => {
+    const { connect, steps } = setup();
+    expect(
+      await connect.connect(
+        { serverUrl: HOME, serverKey: PAIRED_KEY },
+        { code: "", source: "scanner" },
+      ),
+    ).toMatchObject({ kind: "failed", message: "Enter the sign-in code." });
+    expect(steps).toEqual([]);
+  });
+
   it("drops a late plain result for a server that is encrypted by then", async () => {
     const { connect, saves } = setup({ check: ready() });
     expect(

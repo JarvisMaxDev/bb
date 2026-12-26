@@ -113,8 +113,9 @@ export function createServerConnect(deps: ServerConnectDeps) {
     }
     const asked = savedState(profile);
     if (asked === confirmed) return { ok: true, profile, confirmed };
-    const ok = await deps.confirmChange(profile, confirm);
-    return { ok, profile, confirmed: ok ? asked : null };
+    return (await deps.confirmChange(profile, confirm))
+      ? agree(server, source, asked)
+      : { ok: false, profile, confirmed: null };
   };
 
   const finish = async (
@@ -122,13 +123,16 @@ export function createServerConnect(deps: ServerConnectDeps) {
     source: AddServerSource,
     confirmed: string | null,
   ): Promise<ServerConnectResult> => {
-    if (result.kind !== "ready") return { ...result, confirmed };
+    const isPlain =
+      result.kind === "needs-plain-http" ||
+      (result.kind === "ready" && result.serverKey === null);
     if (
-      result.serverKey === null &&
+      isPlain &&
       savedServerKey(deps.listProfiles(), result.serverUrl) !== null
     ) {
       return { kind: "failed", message: ENCRYPTED_MEANWHILE, confirmed };
     }
+    if (result.kind !== "ready") return { ...result, confirmed };
     const { ok, profile } = await agree(result, source, confirmed);
     if (!ok) return { kind: "cancelled", signedIn: result.device !== null };
     await deps.save(serverSave(profile, result));
@@ -156,6 +160,13 @@ export function createServerConnect(deps: ServerConnectDeps) {
       { code, source }: ServerEntry,
     ): Promise<ServerConnectResult> {
       const { serverKey, serverUrl } = server;
+      if (serverKey !== null && code === "") {
+        return {
+          kind: "failed",
+          message: "Enter the sign-in code.",
+          confirmed: null,
+        };
+      }
       const { confirmed, ok } = await agree(server, source, null);
       if (!ok) return { kind: "cancelled", signedIn: false };
       if (serverKey === null) {
