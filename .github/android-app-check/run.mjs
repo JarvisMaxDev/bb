@@ -21,10 +21,12 @@ const { values: options } = parseArgs({
     maestro: { default: "maestro", type: "string" },
     only: { default: "", type: "string" },
     out: { type: "string" },
+    port: { default: "48886", type: "string" },
     tries: { default: "2", type: "string" },
   },
 });
 const APP = "app.getbb.mobile";
+const firstPort = Number(options.port);
 const run = promisify(execFile);
 const out = resolve(options.out);
 const flows = join(import.meta.dirname, "flows");
@@ -153,11 +155,11 @@ const control = http.createServer((request, reply) => {
 });
 
 async function waitForNetwork({ host, port }) {
-  const ask = `printf 'GET /health HTTP/1.0\\r\\nHost: ${host}:${port}\\r\\n\\r\\n' | nc -w 3 ${host} ${port}`;
+  const ask = `printf 'GET /health HTTP/1.0\\r\\nHost: ${host}:${port}\\r\\n\\r\\n' | nc -w 3 ${host} ${port} || ping -c 1 -W 2 ${host}`;
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     const answer = await adb("shell", ask).catch(() => Buffer.alloc(0));
-    if (answer.toString().includes("HTTP/1.")) return true;
+    if (/HTTP\/1\.| 1 received/u.test(answer.toString())) return true;
     await delay(2000);
   }
   return false;
@@ -206,9 +208,12 @@ function maestro(name, attempt) {
 const results = [];
 let failure = null;
 try {
-  const [a, b] = await Promise.all([startBb(48886), startBb(48896)]);
+  const [a, b] = await Promise.all([
+    startBb(firstPort),
+    startBb(firstPort + 10),
+  ]);
   Object.assign(servers, { a, b });
-  let port = 48901;
+  let port = firstPort + 15;
   for (const [name, server] of Object.entries(gateServer)) {
     const { host, identity, port: serverPort } = servers[server];
     gates[name] = await startGate({

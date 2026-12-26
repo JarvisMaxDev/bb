@@ -37,7 +37,7 @@ const pages = {
   "/cached": `<!doctype html><title>cache</title><body>cache probe page with text<script src="/asset.js"></script>`,
 };
 
-export async function startServers() {
+export async function startServers({ bind }) {
   const counts = {};
   const assets = {};
   const close = [];
@@ -107,7 +107,7 @@ export async function startServers() {
   const listen = (server) =>
     new Promise((done, fail) => {
       server.once("error", fail);
-      server.listen(0, "127.0.0.1", () => done(server.address().port));
+      server.listen(0, bind, () => done(server.address().port));
     });
 
   const ports = {};
@@ -136,7 +136,7 @@ export async function startServers() {
     const relay = { sockets: new Set(), target: first };
     relays[name] = relay;
     const server = net.createServer((client) => {
-      const upstream = net.connect(ports[relay.target], "127.0.0.1");
+      const upstream = net.connect(ports[relay.target], bind);
       for (const [from, to] of [
         [client, upstream],
         [upstream, client],
@@ -178,7 +178,7 @@ export async function startServers() {
   };
 }
 
-export async function startControl({ host, onResult, servers }) {
+export async function startControl({ bind, host, onResult, servers }) {
   let finish;
   let finished = new Promise((done) => (finish = done));
   const server = http.createServer((request, reply) => {
@@ -200,7 +200,7 @@ export async function startControl({ host, onResult, servers }) {
     if (url.pathname === "/done") finish();
     return reply.end("ok");
   });
-  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  await new Promise((done) => server.listen(0, bind, done));
   return {
     port: server.address().port,
     nextDone() {

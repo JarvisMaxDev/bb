@@ -42,12 +42,21 @@ var socket = new WebSocket(location.origin.replace("http", "ws") + "/ws"), opene
 socket.onopen = function () { opened = true; done(null); socket.close(); };
 socket.onerror = function () { if (!opened) done("websocket refused"); };
 document.getElementById("copy").onclick = function () {
-  var native = window.bb && window.bb.native;
-  if (!native || !native.copyTextAndImage) { state.textContent = "COPY FAILED: no bridge"; return; }
-  native.copyTextAndImage("", location.origin + "/__check/image.png").then(
-    function () { state.textContent = "IMAGE COPIED"; },
-    function (error) { state.textContent = "COPY FAILED: " + error.message; }
-  );
+  var native = window.bb && window.bb.native, image = location.origin + "/__check/image.png";
+  if (native && native.copyTextAndImage) {
+    native.copyTextAndImage("", image).then(
+      function () { state.textContent = "IMAGE COPIED"; },
+      function (error) { state.textContent = "COPY FAILED: " + error.message; }
+    );
+    return;
+  }
+  window.bb = { native: { __receive: function (message) {
+    state.textContent = message.response.ok ? "IMAGE COPIED" : "COPY FAILED: " + message.response.error;
+  } } };
+  window.ReactNativeWebView.postMessage(JSON.stringify({
+    type: "request", id: "check",
+    request: { kind: "clipboard", payload: { text: "", imageUrl: image } }
+  }));
 };
 </script>`;
 

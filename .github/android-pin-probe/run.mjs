@@ -13,14 +13,17 @@ const { values: options } = parseArgs({
   options: {
     apk: { type: "string" },
     bb: { default: false, type: "boolean" },
+    host: { type: "string" },
     out: { type: "string" },
+    port: { default: "48886", type: "string" },
   },
 });
 const run = promisify(execFile);
 const out = resolve(options.out);
 const repo = resolve(import.meta.dirname, "..", "..");
 const APP = "dev.bbprobe";
-const HOST_IN_EMULATOR = "10.0.2.2";
+const HOST_IN_EMULATOR = options.host ?? "10.0.2.2";
+const bind = options.host ?? "127.0.0.1";
 mkdirSync(out, { recursive: true });
 
 const accepted = /^ws real, fetch real, secure true$/u;
@@ -113,8 +116,9 @@ async function screenshot(name) {
   writeFileSync(join(out, `${name}.png`), image);
 }
 
-const servers = await startServers();
+const servers = await startServers({ bind });
 const control = await startControl({
+  bind,
   host: HOST_IN_EMULATOR,
   onResult: record,
   servers,
@@ -160,7 +164,7 @@ async function httpCacheOfTheProbe() {
   }
 }
 
-const bbPort = 48886;
+const bbPort = Number(options.port);
 const bbLocal = `http://127.0.0.1:${bbPort}`;
 const dist = join(repo, "packages", "bb-app", "dist");
 

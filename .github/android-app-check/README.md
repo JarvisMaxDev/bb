@@ -13,3 +13,8 @@ the probe next to it: it lives only on this branch.
   the gate serves a small page there. That page sends requests, an upload and a
   WebSocket to the real server through the app's own web view. API 36 uses the
   real interface.
+  The app's page script does not reach the page in those web views, so there the
+  page asks the app to copy an image itself.
+
+To run it next to other emulators, name one with `ANDROID_SERIAL` and
+`--device`, and give each run its own `--port` (it uses the 20 ports from it).
