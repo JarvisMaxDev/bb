@@ -1,0 +1,10 @@
+appId: app.getbb.mobile
+---
+# Tapping static text dismisses the keyboard on both platforms.
+- tapOn: "Server URL"
+- scrollUntilVisible:
+    element:
+      id: "add-server-submit"
+    direction: DOWN
+- tapOn:
+    id: "add-server-submit"

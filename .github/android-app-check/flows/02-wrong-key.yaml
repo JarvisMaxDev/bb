@@ -1,0 +1,15 @@
+appId: app.getbb.mobile
+---
+# A link whose key belongs to another server: refused before any request.
+- runFlow: steps/fresh.yaml
+- runScript: {file: steps/control.js, env: {CALL: "link?gate=a&key=b"}}
+- runFlow: steps/open.yaml
+- runFlow: steps/press.yaml
+- scrollUntilVisible:
+    element: ".*The code was not sent.*"
+    direction: DOWN
+    timeout: 90000
+- assertNotVisible:
+    id: "plain-http-accept"
+- takeScreenshot: "wrong-key"
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&none=1"}}

@@ -1,0 +1,17 @@
+appId: app.getbb.mobile
+---
+# READY is text that only the bb interface shows (or the gate's page on an old
+# web view). The notification question can cover it once.
+- extendedWaitUntil:
+    visible: ".*(Not now|${READY}).*"
+    timeout: 120000
+- runFlow:
+    when:
+      visible: "Not now"
+    commands:
+      - tapOn: "Not now"
+- extendedWaitUntil:
+    visible: ".*${READY}.*"
+    timeout: 120000
+- assertNotVisible:
+    id: "shell-error"

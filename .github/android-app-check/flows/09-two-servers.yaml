@@ -1,0 +1,34 @@
+appId: app.getbb.mobile
+---
+# Two servers with their own keys, and back to the first one.
+- runFlow: steps/signed-in.yaml
+- runScript: {file: steps/control.js, env: {CALL: "link?gate=b"}}
+- runFlow: steps/open.yaml
+- runFlow: steps/press.yaml
+- runFlow: steps/ready.yaml
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=b&some=1&plain=0"}}
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&reset=1"}}
+- openLink: "bb://settings/servers"
+- extendedWaitUntil:
+    visible:
+      id: "servers-screen"
+    timeout: 30000
+- takeScreenshot: "two-servers"
+- runScript: {file: steps/control.js, env: {CALL: "typed?gate=a&keep=1"}}
+- tapOn: "${output.address}"
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=b&reset=1"}}
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe: {start: "0%,50%", end: "90%,50%"}
+- runFlow: steps/ready.yaml
+- runFlow: steps/relaunch.yaml
+- runFlow: steps/ready.yaml
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&some=1&plain=0"}}
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=b&none=1"}}

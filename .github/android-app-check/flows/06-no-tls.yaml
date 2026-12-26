@@ -1,0 +1,26 @@
+appId: app.getbb.mobile
+---
+# Someone cuts TLS: a phone that knows the key never offers plain HTTP.
+- runFlow: steps/signed-in.yaml
+- runScript: {file: steps/control.js, env: {CALL: "set?gate=a&mode=no-tls"}}
+- runFlow: steps/relaunch.yaml
+- extendedWaitUntil:
+    visible:
+      id: "shell-error"
+    timeout: 120000
+- takeScreenshot: "no-tls"
+- runScript: {file: steps/control.js, env: {CALL: "link?gate=a&mode=no-tls"}}
+- runFlow: steps/open.yaml
+- runFlow: steps/press.yaml
+- extendedWaitUntil:
+    visible: "Change how this phone connects to.*"
+    timeout: 30000
+- tapOn: "Change"
+- scrollUntilVisible:
+    element: ".*The code was not sent.*"
+    direction: DOWN
+    timeout: 90000
+- assertNotVisible:
+    id: "plain-http-accept"
+- takeScreenshot: "no-tls-link"
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&none=1"}}

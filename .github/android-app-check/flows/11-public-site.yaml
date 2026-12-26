@@ -1,0 +1,12 @@
+appId: app.getbb.mobile
+---
+# An address with a public certificate still uses the system's check.
+- runFlow: steps/fresh.yaml
+- runScript: {file: steps/control.js, env: {CALL: "typed?url=https%3A%2F%2Fgithub.com"}}
+- runFlow: steps/type.yaml
+- scrollUntilVisible:
+    element: ".*(Could not reach the server|does not look like bb).*"
+    direction: DOWN
+    timeout: 90000
+- takeScreenshot: "public-site"
+- assertNotVisible: ".*(anchor|ertificate|SSL).*"

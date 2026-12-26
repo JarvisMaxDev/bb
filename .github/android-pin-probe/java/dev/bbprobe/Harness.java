@@ -20,9 +20,26 @@ final class Harness {
 
   Harness(String control) throws IOException {
     this.control = control;
-    for (String line : get("/config").split("\n")) {
+    for (String line : firstAnswer().split("\n")) {
       int at = line.indexOf('=');
       if (at > 0) config.put(line.substring(0, at), line.substring(at + 1));
+    }
+  }
+
+  /** The emulator can start the app before its network is up. */
+  private String firstAnswer() throws IOException {
+    long deadline = System.currentTimeMillis() + 60_000;
+    while (true) {
+      try {
+        return get("/config");
+      } catch (IOException error) {
+        if (System.currentTimeMillis() > deadline) throw error;
+      }
+      try {
+        Thread.sleep(1000);
+      } catch (InterruptedException error) {
+        throw new IOException(error);
+      }
     }
   }
 

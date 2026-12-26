@@ -1,0 +1,31 @@
+appId: app.getbb.mobile
+---
+# An old bb without encryption needs consent. After its update the phone changes
+# to encryption and never goes back.
+- runFlow: steps/fresh.yaml
+- runScript: {file: steps/control.js, env: {CALL: "typed?gate=a&mode=old&scheme=http"}}
+- runFlow: steps/type.yaml
+- extendedWaitUntil:
+    visible:
+      id: "plain-http-accept"
+    timeout: 60000
+- takeScreenshot: "plain-question"
+- tapOn:
+    id: "plain-http-accept"
+- runFlow: steps/code.yaml
+- runFlow: steps/ready.yaml
+- runFlow: steps/relaunch.yaml
+- runFlow: steps/ready.yaml
+- takeScreenshot: "plain"
+- runScript: {file: steps/control.js, env: {CALL: "link?gate=a&mode=real"}}
+- runFlow: steps/open.yaml
+- runFlow: steps/press.yaml
+- extendedWaitUntil:
+    visible: "Change how this phone connects to.*"
+    timeout: 30000
+- tapOn: "Change"
+- runFlow: steps/ready.yaml
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&reset=1"}}
+- runFlow: steps/relaunch.yaml
+- runFlow: steps/ready.yaml
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&some=1&plain=0"}}

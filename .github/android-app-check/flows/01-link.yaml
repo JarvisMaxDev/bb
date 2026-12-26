@@ -1,0 +1,17 @@
+appId: app.getbb.mobile
+---
+# The link of the QR code for the app: nothing is sent before the press, then
+# everything is encrypted, and the sign-in survives a kill right after it.
+- runFlow: steps/fresh.yaml
+- runScript: {file: steps/control.js, env: {CALL: "link?gate=a"}}
+- runFlow: steps/open.yaml
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&none=1"}}
+- takeScreenshot: "link"
+- runFlow: steps/press.yaml
+- runFlow: steps/ready.yaml
+- runFlow: steps/relaunch.yaml
+- runFlow: steps/ready.yaml
+- takeScreenshot: "link-relaunched"
+- runFlow: steps/relaunch.yaml
+- runFlow: steps/ready.yaml
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&some=1&plain=0"}}

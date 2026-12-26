@@ -1,0 +1,9 @@
+appId: app.getbb.mobile
+---
+# A typed address and code.
+- runFlow: steps/fresh.yaml
+- runScript: {file: steps/control.js, env: {CALL: "typed?gate=a"}}
+- runFlow: steps/type.yaml
+- runFlow: steps/code.yaml
+- runFlow: steps/ready.yaml
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&some=1&plain=0"}}

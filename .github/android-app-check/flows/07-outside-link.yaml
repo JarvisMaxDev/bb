@@ -1,0 +1,24 @@
+appId: app.getbb.mobile
+---
+# A link from outside does not contact or change anything without a press and an
+# answer.
+- runFlow: steps/signed-in.yaml
+- runScript: {file: steps/control.js, env: {CALL: "link?gate=c"}}
+- runFlow: steps/open.yaml
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=c&none=1"}}
+- runFlow: steps/press.yaml
+- extendedWaitUntil:
+    visible: "Change how this phone connects to.*"
+    timeout: 30000
+- takeScreenshot: "outside-link"
+- tapOn: "Cancel"
+- scrollUntilVisible:
+    element: "Nothing was changed.*"
+    direction: DOWN
+    timeout: 90000
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=c&none=1"}}
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&reset=1"}}
+- runFlow: steps/relaunch.yaml
+- runFlow: steps/ready.yaml
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=c&none=1"}}
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&some=1&plain=0"}}

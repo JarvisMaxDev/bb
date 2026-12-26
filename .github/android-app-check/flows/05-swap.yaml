@@ -1,0 +1,25 @@
+appId: app.getbb.mobile
+---
+# Another server takes over the address of a server that is in use.
+- runFlow: steps/signed-in.yaml
+- runScript: {file: steps/control.js, env: {CALL: "set?gate=a&mode=other"}}
+- runFlow:
+    when:
+      true: ${REAL === "1"}
+    commands:
+      - extendedWaitUntil:
+          visible: "This is not the bb you paired with"
+          timeout: 90000
+- takeScreenshot: "swapped"
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&none=1"}}
+- runFlow: steps/relaunch.yaml
+- extendedWaitUntil:
+    visible: "This is not the bb you paired with"
+    timeout: 90000
+- takeScreenshot: "swapped-relaunched"
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&none=1"}}
+- runScript: {file: steps/control.js, env: {CALL: "set?gate=a&mode=real"}}
+- tapOn:
+    id: "shell-retry"
+- runFlow: steps/ready.yaml
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&some=1&plain=0"}}

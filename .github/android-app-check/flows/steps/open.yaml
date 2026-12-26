@@ -1,0 +1,13 @@
+appId: app.getbb.mobile
+---
+- openLink: "${output.link}"
+- runFlow:
+    when:
+      platform: iOS
+      visible: "Open"
+    commands:
+      - tapOn: "Open"
+- extendedWaitUntil:
+    visible:
+      id: "server-link-note"
+    timeout: 30000

@@ -1,0 +1,11 @@
+appId: app.getbb.mobile
+---
+# The link that bb access pair prints, without a gate in between.
+- runFlow: steps/fresh.yaml
+- runScript: {file: steps/control.js, env: {CALL: "link?gate=none"}}
+- runFlow: steps/open.yaml
+- runFlow: steps/press.yaml
+- runFlow: steps/ready.yaml
+- runFlow: steps/relaunch.yaml
+- runFlow: steps/ready.yaml
+- takeScreenshot: "direct"

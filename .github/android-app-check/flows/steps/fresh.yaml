@@ -1,0 +1,9 @@
+appId: app.getbb.mobile
+---
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- extendedWaitUntil:
+    visible:
+      id: "add-server-screen"
+    timeout: 90000

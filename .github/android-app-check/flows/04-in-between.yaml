@@ -1,0 +1,14 @@
+appId: app.getbb.mobile
+---
+# A typed address where someone sits in between with another key and passes
+# everything on to the real server: the code must not leave the phone.
+- runFlow: steps/fresh.yaml
+- runScript: {file: steps/control.js, env: {CALL: "typed?gate=a&mode=other"}}
+- runFlow: steps/type.yaml
+- runFlow: steps/code.yaml
+- scrollUntilVisible:
+    element: ".*could not prove that it made this code.*"
+    direction: DOWN
+    timeout: 90000
+- takeScreenshot: "in-between"
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&plain=0&code=0"}}

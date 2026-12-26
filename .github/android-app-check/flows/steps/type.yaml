@@ -1,0 +1,6 @@
+appId: app.getbb.mobile
+---
+- tapOn:
+    id: "server-url-input"
+- inputText: "${output.url}"
+- runFlow: press.yaml

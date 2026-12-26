@@ -1,0 +1,7 @@
+appId: app.getbb.mobile
+---
+- runFlow: fresh.yaml
+- runScript: {file: control.js, env: {CALL: "link?gate=a"}}
+- runFlow: open.yaml
+- runFlow: press.yaml
+- runFlow: ready.yaml

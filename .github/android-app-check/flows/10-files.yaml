@@ -1,0 +1,44 @@
+appId: app.getbb.mobile
+---
+# A download, an upload and a copied image over the pinned connection. Storage
+# access is refused at first, so API 24 and 28 have to ask for it.
+- launchApp:
+    clearState: true
+    clearKeychain: true
+    permissions: {all: deny}
+- extendedWaitUntil:
+    visible:
+      id: "add-server-screen"
+    timeout: 90000
+- runScript: {file: steps/control.js, env: {CALL: "link?gate=a&page=check"}}
+- runFlow: steps/open.yaml
+- runFlow: steps/press.yaml
+- extendedWaitUntil:
+    visible: ".*(Not now|PAGE OK).*"
+    timeout: 90000
+- runFlow:
+    when:
+      visible: "Not now"
+    commands:
+      - tapOn: "Not now"
+- extendedWaitUntil:
+    visible: "PAGE OK"
+    timeout: 30000
+- tapOn: "Save the file"
+- runFlow:
+    when:
+      visible: "(?i)allow"
+    commands:
+      - takeScreenshot: "storage-question"
+      - tapOn: "(?i)allow"
+- runScript: {file: steps/control.js, env: {CALL: "saved"}}
+- takeScreenshot: "saved"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: "Copy the image"
+      - extendedWaitUntil:
+          visible: "IMAGE COPIED"
+          timeout: 30000
+- runScript: {file: steps/control.js, env: {CALL: "expect?gate=a&some=1&plain=0"}}
