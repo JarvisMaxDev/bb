@@ -170,6 +170,9 @@ export function createProfileStore(deps: CreateProfileStoreDeps): ProfileStore {
     const json = serializeProfile(toStoredProfile(profile));
     const serverKey = profile.mode === "direct" ? profile.serverKey : null;
     if (serverKey !== null) {
+      if (parseServerKeyPin(serverKey) === null) {
+        throw new Error("The server key is not valid.");
+      }
       await storage.setItem(serverKeyStorageKey(profile.id), serverKey);
     }
     await storage.setItem(profileStorageKey(profile.id), json);

@@ -126,11 +126,38 @@ export function addServerStart(
   };
 }
 
+export interface AddressEdit {
+  link: ServerLink | null;
+  source: AddServerSource;
+  url: string;
+  problem: string | null;
+}
+
+export function editAddress(text: string): AddressEdit {
+  const pasted = parseServerLink(text);
+  if (pasted === null) {
+    return { link: null, source: "typed", url: text, problem: null };
+  }
+  return pasted.ok
+    ? {
+        link: pasted.link,
+        source: "link",
+        url: pasted.link.serverUrl,
+        problem: null,
+      }
+    : { link: null, source: "typed", url: "", problem: pasted.message };
+}
+
 export type ServerChange = "link" | "other-server" | "new-address";
 
 export interface ServerSavePlan {
   profile: DirectServerProfile | null;
   confirm: ServerChange | null;
+}
+
+export function sameServerPath(a: string, b: string): boolean {
+  const path = (url: string) => new URL(url).pathname.replace(/\/+$/u, "");
+  return sameServerAddress(a, b) && path(a) === path(b);
 }
 
 export function planServerSave(args: {
@@ -144,7 +171,9 @@ export function planServerSave(args: {
   const direct = args.profiles.filter((profile) => profile.mode === "direct");
   const repaired = direct.filter(({ id }) => id === repairProfileId);
   const hasAddress = (saved: DirectServerProfile) =>
-    sameServerAddress(saved.serverUrl, serverUrl);
+    serverKey === null && saved.serverKey === null
+      ? sameServerPath(saved.serverUrl, serverUrl)
+      : sameServerAddress(saved.serverUrl, serverUrl);
   const hasKey = (saved: DirectServerProfile) =>
     serverKey !== null && saved.serverKey === serverKey;
   const profile =
@@ -161,15 +190,14 @@ export function planServerSave(args: {
   if (profile === null) return { profile, confirm: null };
   if (source === "link") return { profile, confirm: "link" };
   const isRepaired = profile.id === repairProfileId;
-  if (serverKey !== null && profile.serverKey !== null) {
-    if (!hasKey(profile) && !(isRepaired && hasAddress(profile))) {
-      return { profile, confirm: "other-server" };
-    }
-    if (hasKey(profile) && !hasAddress(profile) && !isRepaired) {
-      return { profile, confirm: source === "typed" ? "new-address" : null };
-    }
+  if (hasKey(profile)) {
+    const moves = !hasAddress(profile) && !isRepaired && source === "typed";
+    return { profile, confirm: moves ? "new-address" : null };
   }
-  return { profile, confirm: null };
+  const isKnown =
+    hasAddress(profile) &&
+    (isRepaired || serverKey === null || profile.serverKey === null);
+  return { profile, confirm: isKnown ? null : "other-server" };
 }
 
 export function savedServerKey(

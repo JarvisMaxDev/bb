@@ -9,7 +9,8 @@ import {
   checkServerAsIs,
   createServerConnect,
   pairDirectServer,
-  pairUnknownServer,
+  pairLocalServer,
+  editAddress,
   parseServerLink,
   savedServerKey,
   validateDirectServerUrl,
@@ -46,14 +47,14 @@ type SubmitState =
       phase: "needs-plain-http";
       serverUrl: string;
       message: string;
-      confirmedId: string | null;
+      confirmed: string | null;
     }
   | {
       phase: "needs-code";
       serverUrl: string;
       encryption: "unknown" | "system" | "server-key";
       message: string;
-      confirmedId: string | null;
+      confirmed: string | null;
     }
   | { phase: "pairing" }
   | { phase: "saving" };
@@ -76,7 +77,7 @@ function serverChangeText(
     case "other-server":
       return {
         title: `Replace ${label}?`,
-        message: `This is another bb, or ${label} was set up again. This phone forgets the ${label} it paired with.`,
+        message: `This phone can't tell whether this is the same bb. Continue to connect here instead of to the ${label} saved before.`,
         action: "Replace",
       };
     case "new-address":
@@ -142,7 +143,7 @@ export function AddServerScreen() {
           encryption: "unknown",
           message:
             "Enter a new sign-in code. On the server machine run “bb access pair”, or open Settings → Devices on a signed-in browser.",
-          confirmedId: null,
+          confirmed: null,
         }
       : start.problem !== null
         ? { phase: "failed", message: start.problem }
@@ -158,7 +159,11 @@ export function AddServerScreen() {
     submit.phase === "pairing" ||
     submit.phase === "saving";
   const awaitingCode = submit.phase === "needs-code";
-  const showsCode = awaitingCode || link !== null || submit.phase === "pairing";
+  const showsCode =
+    awaitingCode ||
+    link !== null ||
+    repair !== null ||
+    submit.phase === "pairing";
   const firstRun = profiles.length === 0;
 
   const save = async ({
@@ -219,16 +224,10 @@ export function AddServerScreen() {
       label: `bb mobile on ${describeThisDevice()}`,
       crypto: nativeDeviceCrypto,
     };
-    if (linkKey !== null) {
-      return pairDirectServer({
-        ...args,
-        serverKey: linkKey,
-        fetchImpl: createMobileFetch(nativePairingTls.fetchWithKey(linkKey)),
-      });
-    }
     return target.encryption === "server-key"
-      ? pairUnknownServer({
+      ? pairLocalServer({
           ...args,
+          linkKey,
           savedKey: savedServerKey(profiles, target.serverUrl),
           tls: nativePairingTls,
         })
@@ -237,6 +236,24 @@ export function AddServerScreen() {
           serverKey: null,
           fetchImpl: systemFetch,
         });
+  };
+
+  const fail = (message: string): void => {
+    if (repair === null) {
+      setSubmit({ phase: "failed", message });
+      return;
+    }
+    setLink(null);
+    setSource("typed");
+    setUrl(repair.serverUrl);
+    setCode("");
+    setSubmit({
+      phase: "needs-code",
+      serverUrl: repair.serverUrl,
+      encryption: "unknown",
+      message,
+      confirmed: null,
+    });
   };
 
   const servers = createServerConnect({
@@ -268,7 +285,11 @@ export function AddServerScreen() {
         case "saved":
           return;
         case "cancelled":
-          setSubmit({ phase: "failed", message: "Nothing was changed." });
+          fail(
+            result.signedIn
+              ? "This phone kept what it had saved. The code is used up, and the new sign-in stays listed in Settings → Devices on that server."
+              : "Nothing was changed.",
+          );
           return;
         case "needs-code":
           setSubmit({
@@ -276,7 +297,7 @@ export function AddServerScreen() {
             serverUrl: result.serverUrl,
             encryption: result.encryption,
             message: result.message,
-            confirmedId: result.confirmedId,
+            confirmed: result.confirmed,
           });
           return;
         case "needs-plain-http":
@@ -284,15 +305,15 @@ export function AddServerScreen() {
             phase: "needs-plain-http",
             serverUrl: result.serverUrl,
             message: result.message,
-            confirmedId: result.confirmedId,
+            confirmed: result.confirmed,
           });
           return;
         case "failed":
-          setSubmit({ phase: "failed", message: result.message });
+          fail(result.message);
           return;
       }
     } catch (error) {
-      setSubmit({ phase: "failed", message: describeError(error) });
+      fail(describeError(error));
     }
   };
 
@@ -320,11 +341,7 @@ export function AddServerScreen() {
     await show(
       encryption === "unknown"
         ? servers.connect({ serverUrl, serverKey: null }, entry)
-        : servers.enterCode(
-            { serverUrl, encryption },
-            entry,
-            submit.confirmedId,
-          ),
+        : servers.enterCode({ serverUrl, encryption }, entry, submit.confirmed),
     );
   };
 
@@ -334,39 +351,30 @@ export function AddServerScreen() {
       servers.acceptPlainHttp(
         submit.serverUrl,
         { code: code.trim(), source },
-        submit.confirmedId,
+        submit.confirmed,
       ),
     );
   };
 
-  const applyLink = (next: ServerLink, from: AddServerSource) => {
-    setLink(next);
-    setSource(from);
-    setUrl(next.serverUrl);
-    setCode(next.code);
-    setSubmit({ phase: "idle" });
-  };
-
-  const onChangeUrl = (next: string) => {
-    const pasted = parseServerLink(next);
-    if (pasted?.ok === true) {
-      applyLink(pasted.link, "link");
-      return;
-    }
-    setLink(null);
-    setCode("");
-    setSource("typed");
-    setUrl(pasted === null ? next : "");
+  const onChangeUrl = (text: string) => {
+    const edit = editAddress(text);
+    setLink(edit.link);
+    setSource(edit.source);
+    setUrl(edit.url);
+    setCode(edit.link?.code ?? "");
     setSubmit(
-      pasted === null
+      edit.problem === null
         ? { phase: "idle" }
-        : { phase: "failed", message: pasted.message },
+        : { phase: "failed", message: edit.problem },
     );
   };
 
   const onScanned = (scanned: ServerLink) => {
     setScanning(false);
-    applyLink(scanned, "scanner");
+    setLink(scanned);
+    setSource("scanner");
+    setUrl(scanned.serverUrl);
+    setCode(scanned.code);
     void show(
       servers.connect(scanned, { code: scanned.code, source: "scanner" }),
     );

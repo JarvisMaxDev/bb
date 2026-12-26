@@ -1,4 +1,3 @@
-import { sameServerAddress } from "@bb/config/server-key-pin";
 import type { DeviceAccessRecord } from "../device-auth";
 import type { DirectServerCheck } from "./direct-pairing";
 import type {
@@ -8,6 +7,8 @@ import type {
 } from "./profile";
 import {
   planServerSave,
+  sameServerPath,
+  savedServerKey,
   type AddServerSource,
   type ServerChange,
 } from "./server-link";
@@ -52,10 +53,17 @@ type Unfinished = Exclude<DirectServerCheck, { kind: "ready" }>;
 
 export type ServerConnectResult =
   | { kind: "saved" }
-  | { kind: "cancelled" }
-  | (Unfinished & { confirmedId: string | null });
+  | { kind: "cancelled"; signedIn: boolean }
+  | (Unfinished & { confirmed: string | null });
+
+const ENCRYPTED_MEANWHILE =
+  "This phone now connects to this server encrypted, so nothing was changed. Try again.";
 
 type ReadyServer = Extract<DirectServerCheck, { kind: "ready" }>;
+
+function savedState({ id, serverKey, serverUrl }: DirectServerProfile): string {
+  return JSON.stringify([id, serverUrl, serverKey]);
+}
 
 function serverSave(
   profile: DirectServerProfile | null,
@@ -66,7 +74,7 @@ function serverSave(
   const kept =
     device === null &&
     profile !== null &&
-    sameServerAddress(profile.serverUrl, serverUrl)
+    sameServerPath(profile.serverUrl, serverUrl)
       ? saved
       : null;
   const access = device === null ? kept : { credentialId: device.credentialId };
@@ -87,11 +95,11 @@ export function createServerConnect(deps: ServerConnectDeps) {
   const agree = async (
     server: { serverUrl: string; serverKey: string | null },
     source: AddServerSource,
-    confirmedId: string | null,
+    confirmed: string | null,
   ): Promise<{
     ok: boolean;
     profile: DirectServerProfile | null;
-    confirmedId: string | null;
+    confirmed: string | null;
   }> => {
     const { confirm, profile } = planServerSave({
       profiles: deps.listProfiles(),
@@ -100,21 +108,29 @@ export function createServerConnect(deps: ServerConnectDeps) {
       serverKey: server.serverKey,
       source,
     });
-    if (profile === null || confirm === null || profile.id === confirmedId) {
-      return { ok: true, profile, confirmedId };
+    if (profile === null || confirm === null) {
+      return { ok: true, profile, confirmed };
     }
+    const asked = savedState(profile);
+    if (asked === confirmed) return { ok: true, profile, confirmed };
     const ok = await deps.confirmChange(profile, confirm);
-    return { ok, profile, confirmedId: ok ? profile.id : null };
+    return { ok, profile, confirmed: ok ? asked : null };
   };
 
   const finish = async (
     result: DirectServerCheck,
     source: AddServerSource,
-    confirmedId: string | null,
+    confirmed: string | null,
   ): Promise<ServerConnectResult> => {
-    if (result.kind !== "ready") return { ...result, confirmedId };
-    const { ok, profile } = await agree(result, source, confirmedId);
-    if (!ok) return { kind: "cancelled" };
+    if (result.kind !== "ready") return { ...result, confirmed };
+    if (
+      result.serverKey === null &&
+      savedServerKey(deps.listProfiles(), result.serverUrl) !== null
+    ) {
+      return { kind: "failed", message: ENCRYPTED_MEANWHILE, confirmed };
+    }
+    const { ok, profile } = await agree(result, source, confirmed);
+    if (!ok) return { kind: "cancelled", signedIn: result.device !== null };
     await deps.save(serverSave(profile, result));
     return { kind: "saved" };
   };
@@ -140,11 +156,11 @@ export function createServerConnect(deps: ServerConnectDeps) {
       { code, source }: ServerEntry,
     ): Promise<ServerConnectResult> {
       const { serverKey, serverUrl } = server;
-      const { confirmedId, ok } = await agree(server, source, null);
-      if (!ok) return { kind: "cancelled" };
+      const { confirmed, ok } = await agree(server, source, null);
+      if (!ok) return { kind: "cancelled", signedIn: false };
       if (serverKey === null) {
         const check = await deps.check(serverUrl);
-        return finish(await signIn(check, code), source, confirmedId);
+        return finish(await signIn(check, code), source, confirmed);
       }
       const result = await deps.pair(
         { serverUrl, encryption: "server-key" },
@@ -152,25 +168,25 @@ export function createServerConnect(deps: ServerConnectDeps) {
         serverKey,
       );
       return result.kind === "needs-code"
-        ? { kind: "failed", message: result.message, confirmedId }
-        : finish(result, source, confirmedId);
+        ? { kind: "failed", message: result.message, confirmed }
+        : finish(result, source, confirmed);
     },
 
     async enterCode(
       target: PairTarget,
       { code, source }: ServerEntry,
-      confirmedId: string | null,
+      confirmed: string | null,
     ): Promise<ServerConnectResult> {
-      return finish(await deps.pair(target, code, null), source, confirmedId);
+      return finish(await deps.pair(target, code, null), source, confirmed);
     },
 
     async acceptPlainHttp(
       serverUrl: string,
       { code, source }: ServerEntry,
-      confirmedId: string | null,
+      confirmed: string | null,
     ): Promise<ServerConnectResult> {
       const check = await deps.checkPlainHttp(serverUrl);
-      return finish(await signIn(check, code), source, confirmedId);
+      return finish(await signIn(check, code), source, confirmed);
     },
   };
 }

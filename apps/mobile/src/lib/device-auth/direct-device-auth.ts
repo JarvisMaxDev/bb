@@ -245,7 +245,7 @@ export function createDirectDeviceAuth(
 
 export type RedeemDevicePairingResult =
   | { ok: true; record: DeviceAccessRecord }
-  | { ok: false; networkError: unknown; error: string };
+  | { ok: false; error: string };
 
 export interface RedeemDevicePairingArgs {
   serverUrl: string;
@@ -275,8 +275,7 @@ export async function redeemDevicePairing(
   args: RedeemDevicePairingArgs,
 ): Promise<RedeemDevicePairingResult> {
   const code = args.code.trim();
-  if (code.length === 0)
-    return { ok: false, networkError: null, error: "Enter the sign-in code." };
+  if (code.length === 0) return { ok: false, error: "Enter the sign-in code." };
   const privateJwk = generateDevicePrivateJwk();
   const signer = createDeviceSigner(privateJwk, args.crypto);
   const url = `${trimmedBase(args.serverUrl)}/api/v1/access/pairings/redeem`;
@@ -303,14 +302,12 @@ export async function redeemDevicePairing(
   } catch (error) {
     return {
       ok: false,
-      networkError: error,
       error: `Could not reach the server: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
   if (!response.ok) {
     return {
       ok: false,
-      networkError: null,
       error: pairingFailure(response.status, await errorCode(response)),
     };
   }
@@ -318,11 +315,7 @@ export async function redeemDevicePairing(
     await response.json().catch(() => null),
   );
   if (!parsed.success) {
-    return {
-      ok: false,
-      networkError: null,
-      error: "The server answered the code unexpectedly.",
-    };
+    return { ok: false, error: "The server answered the code unexpectedly." };
   }
   return {
     ok: true,

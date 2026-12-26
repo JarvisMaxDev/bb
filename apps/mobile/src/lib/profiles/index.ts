@@ -13,11 +13,12 @@ export {
   checkDirectServer,
   checkServerAsIs,
   pairDirectServer,
-  pairUnknownServer,
+  pairLocalServer,
   type DirectServerCheck,
 } from "./direct-pairing";
 export {
   addServerStart,
+  editAddress,
   parseServerLink,
   savedServerKey,
   type AddServerSource,

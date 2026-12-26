@@ -19,6 +19,8 @@ const saved: DirectServerProfile = {
   access: { credentialId: "acc_old" },
 };
 
+const plain: DirectServerProfile = { ...saved, serverKey: null };
+
 const phone: DeviceAccessRecord = {
   privateJwk: { kty: "EC", crv: "P-256", d: "d", x: "x", y: "y" },
   credentialId: "acc_new",
@@ -92,7 +94,7 @@ describe("connecting to a server", () => {
           { serverUrl: HOME, serverKey },
           { code: CODE, source: "link" },
         ),
-      ).toEqual({ kind: "cancelled" });
+      ).toEqual({ kind: "cancelled", signedIn: false });
       expect(steps).toEqual(["confirm link home"]);
     }
   });
@@ -133,12 +135,12 @@ describe("connecting to a server", () => {
       { serverUrl: HOME, serverKey: null },
       { code: "", source: "link" },
     );
-    expect(asked).toEqual({ ...needsCode, confirmedId: "home" });
+    expect(asked).toEqual({ ...needsCode, confirmed: expect.any(String) });
     if (asked.kind !== "needs-code") throw new Error("expected a code request");
     await connect.enterCode(
       asked,
       { code: CODE, source: "link" },
-      asked.confirmedId,
+      asked.confirmed,
     );
     expect(steps).toEqual([
       "confirm link home",
@@ -158,8 +160,20 @@ describe("connecting to a server", () => {
         { serverUrl: HOME, serverKey: null },
         { code: CODE, source: "typed" },
       ),
-    ).toEqual({ kind: "cancelled" });
-    expect(steps.at(-1)).toBe("confirm other-server home");
+    ).toEqual({ kind: "cancelled", signedIn: true });
+    expect(steps).toEqual([
+      "check",
+      `pair server-key ${CODE} null`,
+      "confirm other-server home",
+    ]);
+    expect(saves).toEqual([]);
+  });
+
+  it("drops a late plain result for a server that is encrypted by then", async () => {
+    const { connect, saves } = setup({ check: ready() });
+    expect(
+      await connect.acceptPlainHttp(HOME, { code: "", source: "typed" }, null),
+    ).toMatchObject({ kind: "failed" });
     expect(saves).toEqual([]);
   });
 
@@ -176,6 +190,7 @@ describe("connecting to a server", () => {
 
   it("uses an entered code even when the server answers without one", async () => {
     const { connect, saves, steps } = setup({
+      profiles: [plain],
       check: ready(),
       pair: ready({ device: phone }),
     });
@@ -191,7 +206,7 @@ describe("connecting to a server", () => {
   });
 
   it("keeps the saved sign-in when the same server is added again", async () => {
-    const { connect, saves } = setup({ check: ready() });
+    const { connect, saves } = setup({ profiles: [plain], check: ready() });
     await connect.connect(
       { serverUrl: HOME, serverKey: null },
       { code: "", source: "typed" },
@@ -205,7 +220,7 @@ describe("connecting to a server", () => {
 
   it("drops the saved sign-in when the server moves to another address", async () => {
     const { connect, saves } = setup({
-      profiles: [{ ...saved, serverKey: null }],
+      profiles: [plain],
       repairProfileId: "home",
       check: ready({ serverUrl: OTHER }),
     });
@@ -227,23 +242,23 @@ describe("connecting to a server", () => {
         { serverUrl: HOME, serverKey: PAIRED_KEY },
         { code: CODE, source: "scanner" },
       ),
-    ).toEqual({ kind: "failed", message: "code", confirmedId: null });
+    ).toEqual({ kind: "failed", message: "code", confirmed: null });
     expect(saves).toEqual([]);
   });
 
   it("sends no code to a server that needs plain HTTP before the user accepts it", async () => {
-    const plain: DirectServerCheck = {
+    const onlyPlain: DirectServerCheck = {
       kind: "needs-plain-http",
       serverUrl: HOME,
       message: "plain",
     };
-    const { connect, steps } = setup({ profiles: [], check: plain });
+    const { connect, steps } = setup({ profiles: [], check: onlyPlain });
     expect(
       await connect.connect(
         { serverUrl: HOME, serverKey: null },
         { code: CODE, source: "typed" },
       ),
-    ).toEqual({ ...plain, confirmedId: null });
+    ).toEqual({ ...onlyPlain, confirmed: null });
     expect(steps).toEqual(["check"]);
   });
 });

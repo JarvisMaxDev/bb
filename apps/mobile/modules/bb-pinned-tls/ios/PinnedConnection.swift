@@ -32,7 +32,7 @@ struct PinnedResponse {
 /// One connection outside the table of paired servers. Pairing uses it, so a key that is not proven
 /// yet never applies to what the rest of the app sends.
 final class PinnedConnection: NSObject, URLSessionDataDelegate {
-  private static let maxBodyBytes = 64 * 1024
+  private static let maxBodyBytes = 1024 * 1024
 
   private let expectedKey: String?
   private var identity: ServerIdentity?

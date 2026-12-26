@@ -46,17 +46,6 @@ function withLocalNetworkHelp(message: string, serverUrl: string): string {
     : message;
 }
 
-function signInFailure(
-  failure: { error: string; networkError: unknown },
-  serverUrl: string,
-): string {
-  const { error, networkError } = failure;
-  if (networkError === null) return error;
-  return networkError instanceof WrongServerError
-    ? `${networkError.message}. ${NOT_SENT} Check that you are on the right network, or make a new QR code on the server computer.`
-    : withLocalNetworkHelp(error, serverUrl);
-}
-
 function probeFailure(
   stage: "health" | "config",
   error: string,
@@ -114,9 +103,11 @@ export async function checkDirectServer(
     if (asIs.kind !== "failed" || !isLocalNetworkHost(hostname)) return asIs;
   }
   const origin = encryptedOrigin(serverUrl);
+  const readTrust = async () =>
+    (await args.tls.readServerIdentity(origin)).certificateTrusted;
   let trusted: boolean;
   try {
-    trusted = (await args.tls.readServerIdentity(origin)).certificateTrusted;
+    trusted = await readTrust();
   } catch (error) {
     if (savedKey !== null) {
       return {
@@ -131,14 +122,23 @@ export async function checkDirectServer(
     const plain = await probeServer(serverUrl, (url, init) =>
       fetchImpl(url, { ...init, credentials: "omit" }),
     );
-    return !plain.ok && plain.stage !== "sign-in"
-      ? probeFailure(
-          plain.stage,
-          plain.stage === "health"
-            ? withLocalNetworkHelp(plain.error, serverUrl)
-            : plain.error,
-        )
-      : { kind: "needs-plain-http", serverUrl, message: PLAIN_HTTP_WARNING };
+    if (!plain.ok && plain.stage !== "sign-in") {
+      return probeFailure(
+        plain.stage,
+        plain.stage === "health"
+          ? withLocalNetworkHelp(plain.error, serverUrl)
+          : plain.error,
+      );
+    }
+    try {
+      trusted = await readTrust();
+    } catch {
+      return {
+        kind: "needs-plain-http",
+        serverUrl,
+        message: PLAIN_HTTP_WARNING,
+      };
+    }
   }
   if (savedKey === null && trusted) {
     return asIs ?? checkServerAsIs(origin, fetchImpl);
@@ -179,7 +179,7 @@ export async function pairDirectServer(
       kind: "needs-code",
       serverUrl: args.serverUrl,
       encryption,
-      message: signInFailure(redeemed, args.serverUrl),
+      message: redeemed.error,
     };
   }
   let record = redeemed.record;
@@ -219,39 +219,48 @@ export async function pairDirectServer(
   return probeFailure(probe.stage, probe.error);
 }
 
-export async function pairUnknownServer(
+export async function pairLocalServer(
   args: Omit<PairDirectServerArgs, "fetchImpl" | "serverKey"> & {
+    linkKey: string | null;
     savedKey: string | null;
     tls: PairingTls;
   },
 ): Promise<DirectServerCheck> {
-  const { code, savedKey, serverUrl, tls } = args;
+  const { code, linkKey, savedKey, serverUrl, tls } = args;
+  const refused = (message: string): DirectServerCheck => ({
+    kind: "needs-code",
+    serverUrl,
+    encryption: "server-key",
+    message,
+  });
   let serverKey: string | null;
   let proved: boolean;
   try {
-    ({ serverKey } = await tls.readServerIdentity(serverUrl));
+    serverKey = linkKey ?? (await tls.readServerIdentity(serverUrl)).serverKey;
     proved =
       serverKey !== null &&
       (await tls.serverProvesCode({ code, serverKey, serverUrl }));
   } catch (error) {
-    return {
-      kind: "needs-code",
-      serverUrl,
-      encryption: "server-key",
-      message: `Could not check the server at ${serverUrl}: ${errorText(error)}. ${NOT_SENT}`,
-    };
+    if (error instanceof WrongServerError) {
+      return refused(
+        `${error.message}. ${NOT_SENT} Check that you are on the right network, or make a new QR code on the server computer.`,
+      );
+    }
+    return refused(
+      withLocalNetworkHelp(
+        `Could not check the server at ${serverUrl}: ${errorText(error)}. ${NOT_SENT}`,
+        serverUrl,
+      ),
+    );
   }
   if (serverKey === null || !proved) {
     const reason =
       savedKey !== null && savedKey !== serverKey
         ? "This is not the bb this phone paired with, and it could not prove that it made this code."
         : "This server could not prove that it made this code. Either the code is wrong, expired or already used, or another computer answers at this address.";
-    return {
-      kind: "needs-code",
-      serverUrl,
-      encryption: "server-key",
-      message: `${reason} ${NOT_SENT} Make a new code on the server computer and try again.`,
-    };
+    return refused(
+      `${reason} ${NOT_SENT} Make a new code on the server computer and try again.`,
+    );
   }
   return pairDirectServer({
     ...args,

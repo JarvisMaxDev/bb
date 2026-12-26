@@ -10,7 +10,7 @@ import {
   checkDirectServer,
   checkServerAsIs,
   pairDirectServer,
-  pairUnknownServer,
+  pairLocalServer,
 } from "./direct-pairing";
 import {
   createFakePinnedTls,
@@ -184,22 +184,20 @@ describe("choosing how to reach a direct server", () => {
     });
   });
 
-  it("says when the server of a link has another key", async () => {
-    const result = await pairDirectServer({
-      serverUrl: ENCRYPTED_URL,
-      serverKey: PAIRED_KEY,
-      code: "ABCDE-FGHJK",
-      label: "bb mobile on test",
-      crypto: nodeDeviceCrypto,
-      fetchImpl: createPairingTls(
-        createFakePinnedTls(async () => null),
-      ).fetchWithKey(PAIRED_KEY),
+  it("tries encryption again before it offers plain HTTP", async () => {
+    let attempts = 0;
+    const result = await check({
+      tls: {
+        readServerIdentity: async () => {
+          attempts += 1;
+          if (attempts === 1) throw new Error("timed out");
+          return { serverKey: PAIRED_KEY, certificateTrusted: false };
+        },
+      },
     });
     expect(result).toMatchObject({
       kind: "needs-code",
-      message: expect.stringMatching(
-        /^Another server answers at this address\. The code was not sent\./u,
-      ),
+      encryption: "server-key",
     });
   });
 
@@ -255,14 +253,16 @@ describe("choosing how to reach a direct server", () => {
   });
 });
 
-describe("pairing with a server of unknown key", () => {
+describe("pairing over the server's own key", () => {
   function pair(over: {
     proves: boolean;
+    linkKey?: string;
     savedKey?: string | null;
     serverKey?: string | null;
   }) {
     const fake = server();
     const keys: string[] = [];
+    const proofs: string[] = [];
     const tls: PairingTls = {
       ...identity({
         serverKey: over.serverKey === undefined ? PAIRED_KEY : over.serverKey,
@@ -271,9 +271,13 @@ describe("pairing with a server of unknown key", () => {
         keys.push(serverKey);
         return fake.fetch;
       },
-      serverProvesCode: async () => over.proves,
+      serverProvesCode: async ({ serverKey }) => {
+        proofs.push(serverKey);
+        return over.proves;
+      },
     };
-    const result = pairUnknownServer({
+    const result = pairLocalServer({
+      linkKey: over.linkKey ?? null,
       serverUrl: ENCRYPTED_URL,
       savedKey: over.savedKey ?? null,
       code: "ABCDE-FGHJK",
@@ -281,7 +285,7 @@ describe("pairing with a server of unknown key", () => {
       crypto: nodeDeviceCrypto,
       tls,
     });
-    return { calls: fake.calls, keys, result };
+    return { calls: fake.calls, keys, proofs, result };
   }
 
   it("redeems the code only over the key that proved it", async () => {
@@ -293,6 +297,34 @@ describe("pairing with a server of unknown key", () => {
     });
     expect(keys).toEqual([PAIRED_KEY]);
     expect(calls[0]).toBe("POST /api/v1/access/pairings/redeem");
+  });
+
+  it("asks the server of a link to prove the code under the link's key", async () => {
+    const { calls, proofs, result } = pair({
+      proves: false,
+      linkKey: OTHER_KEY,
+    });
+    expect(await result).toMatchObject({ kind: "needs-code" });
+    expect(proofs).toEqual([OTHER_KEY]);
+    expect(calls).toEqual([]);
+  });
+
+  it("says when the server of a link has another key", async () => {
+    const result = await pairLocalServer({
+      serverUrl: ENCRYPTED_URL,
+      linkKey: PAIRED_KEY,
+      savedKey: null,
+      code: "ABCDE-FGHJK",
+      label: "bb mobile on test",
+      crypto: nodeDeviceCrypto,
+      tls: createPairingTls(createFakePinnedTls(async () => null)),
+    });
+    expect(result).toMatchObject({
+      kind: "needs-code",
+      message: expect.stringMatching(
+        /^Another server answers at this address\. The code was not sent\./u,
+      ),
+    });
   });
 
   it.each([

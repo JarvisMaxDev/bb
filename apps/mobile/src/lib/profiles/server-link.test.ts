@@ -4,6 +4,7 @@ import { OTHER_KEY, PAIRED_KEY } from "../server-keys/fake-pinned-tls";
 import type { ServerProfile } from "./profile";
 import {
   addServerStart,
+  editAddress,
   parseServerLink,
   planServerSave,
   savedServerKey,
@@ -178,6 +179,38 @@ describe("saving a server", () => {
     ).toEqual({ profile: plain, confirm: null });
   });
 
+  it("keeps servers under different paths of one address apart", () => {
+    const teamA = {
+      ...saved,
+      serverUrl: "https://bb.example.com/team-a",
+      serverKey: null,
+    };
+    const typed = {
+      profiles: [teamA],
+      serverKey: null,
+      source: "typed",
+    } as const;
+    expect(
+      plan({ ...typed, serverUrl: "https://bb.example.com/team-b" }),
+    ).toEqual({ profile: null, confirm: null });
+    expect(
+      plan({ ...typed, serverUrl: "https://bb.example.com/team-a/" }),
+    ).toEqual({ profile: teamA, confirm: null });
+  });
+
+  it("asks before a scan at another address takes the place of a server without a key", () => {
+    const plain = { ...saved, serverKey: null };
+    const scan = {
+      profiles: [plain],
+      repairProfileId: "home",
+      source: "scanner",
+    } as const;
+    expect(
+      plan({ ...scan, serverUrl: "https://192.168.1.99:38886" }).confirm,
+    ).toBe("other-server");
+    expect(plan(scan)).toEqual({ profile: plain, confirm: null });
+  });
+
   it("repairs the chosen one of two saved servers at one address", () => {
     const twin = { ...saved, id: "twin" };
     expect(
@@ -214,6 +247,35 @@ describe("saving a server", () => {
       PAIRED_KEY,
     );
     expect(savedServerKey([saved], "http://192.168.1.20:3000")).toBeNull();
+  });
+});
+
+describe("editing the address", () => {
+  it("treats a pasted link as a link and everything else as typed", () => {
+    const pasted = `bb://settings/servers/add?serverUrl=${SERVER_URL}&code=ABCDE-FGHJK&key=${encodeURIComponent(PAIRED_KEY)}`;
+    expect(editAddress(pasted)).toEqual({
+      link: {
+        serverUrl: SERVER_URL,
+        code: "ABCDE-FGHJK",
+        serverKey: PAIRED_KEY,
+      },
+      source: "link",
+      url: SERVER_URL,
+      problem: null,
+    });
+    expect(editAddress("192.168.1.2")).toEqual({
+      link: null,
+      source: "typed",
+      url: "192.168.1.2",
+      problem: null,
+    });
+    expect(
+      editAddress(pasted.replace(encodeURIComponent(PAIRED_KEY), "AAAA")),
+    ).toMatchObject({
+      link: null,
+      url: "",
+      problem: expect.stringContaining("incomplete"),
+    });
   });
 });
 
