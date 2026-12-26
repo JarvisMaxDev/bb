@@ -302,9 +302,10 @@ The app can also connect to the server directly, over Tailscale Serve or the
 [local network](#local-network):
 
 1. On the server computer open Settings → Devices → **Sign in another device**
-   and choose **bb phone app**, or run `bb access pair`. Both give the local
-   network address; for Tailscale open Settings at the Tailscale address, or run
-   `bb access pair --url https://<machine>.<tailnet>.ts.net`.
+   and choose **bb phone app**, or run `bb access pair`. The command gives the
+   local network address. Settings gives the address it is open at, or the local
+   network address on the server computer itself if bb has no public address.
+   For Tailscale run `bb access pair --url https://<machine>.<tailnet>.ts.net`.
 2. In the app open Add server and scan the QR code. Opening the copied link on
    the phone fills in the same screen; nothing is sent until you confirm there.
 

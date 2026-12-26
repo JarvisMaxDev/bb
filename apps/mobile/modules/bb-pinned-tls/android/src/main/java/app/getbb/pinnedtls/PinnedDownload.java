@@ -36,7 +36,7 @@ final class PinnedDownload {
   private static final int PERMISSION_REQUEST = 0xbb;
   private static final int TIMEOUT_MS = 30_000;
 
-  /** Downloads that wait for the answer to one storage question. Main thread only. */
+  /** Downloads that wait for the answer about storage. Main thread only. */
   private static final List<PinnedDownload> waiting = new ArrayList<>();
 
   private final Activity activity;
@@ -61,16 +61,16 @@ final class PinnedDownload {
       return;
     }
     waiting.add(this);
-    if (waiting.size() > 1) return;
     ((PermissionAwareActivity) activity)
         .requestPermissions(
             new String[] {Manifest.permission.WRITE_EXTERNAL_STORAGE},
             PERMISSION_REQUEST,
             (code, permissions, results) -> {
-              if (code != PERMISSION_REQUEST) return false;
+              // Android answers a second question with nothing while the first one is open.
+              if (code != PERMISSION_REQUEST || results.length == 0) return false;
               List<PinnedDownload> asked = new ArrayList<>(waiting);
               waiting.clear();
-              if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+              if (results[0] == PackageManager.PERMISSION_GRANTED) {
                 for (PinnedDownload download : asked) download.run();
               } else {
                 tell("Allow bb to use storage to download files");

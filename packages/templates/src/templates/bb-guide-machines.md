@@ -459,7 +459,9 @@ the confirmation on their behalf.
 A move copies the server's data (database, settings, plugin data, attachments)
 to another persistent machine, points every machine and app at it, and keeps the
 old computer running as a regular machine. Worktrees, thread storage, and
-checkouts stay on the machines that own them.
+checkouts stay on the machines that own them. A phone or machine that uses an
+encrypted local network connection refuses the new server's key: pair the phone
+again with a new code and reconnect the machine.
 
   bb server move --to <id-or-name>        Stop all work and move the server
     --check                               Print the checklist and stop
